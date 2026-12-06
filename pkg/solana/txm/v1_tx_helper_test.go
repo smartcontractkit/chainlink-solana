@@ -92,6 +92,27 @@ func TestApplyComputeBudget(t *testing.T) {
 	})
 }
 
+func TestApplyComputeBudget_V1ZeroLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("keeps caller limit and derives fee from it", func(t *testing.T) {
+		tx, err := toV1Tx(*newTransferTx(t, solanaGo.PublicKey{1}))
+		require.NoError(t, err)
+		tx.Message.TransactionConfig = tx.Message.TransactionConfig.WithComputeUnitLimit(50_000).WithPriorityFee(999)
+		require.NoError(t, applyComputeBudget(&tx, 0, 1_000_000))
+		require.Equal(t, uint32(50_000), *tx.Message.TransactionConfig.ComputeUnitLimit)
+		require.Equal(t, uint64(50_000), *tx.Message.TransactionConfig.PriorityFee, "priority fee is always overwritten")
+	})
+
+	t.Run("treats caller limit of zero as unset", func(t *testing.T) {
+		tx, err := toV1Tx(*newTransferTx(t, solanaGo.PublicKey{1}))
+		require.NoError(t, err)
+		tx.Message.TransactionConfig = tx.Message.TransactionConfig.WithComputeUnitLimit(0)
+		require.NoError(t, applyComputeBudget(&tx, 0, 1_000))
+		require.Equal(t, uint32(DefaultInstructionComputeUnitLimit), *tx.Message.TransactionConfig.ComputeUnitLimit)
+	})
+}
+
 func TestPrepareTxForSimulation(t *testing.T) {
 	t.Parallel()
 
@@ -175,6 +196,27 @@ func TestTxm_BuildTx_V1(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uint32(DefaultInstructionComputeUnitLimit), *built.Message.TransactionConfig.ComputeUnitLimit)
 		require.Equal(t, uint64(200), *built.Message.TransactionConfig.PriorityFee)
+	})
+
+	t.Run("zero configured limit preserves caller-provided limit", func(t *testing.T) {
+		inline := msg
+		inline.tx = utils.DeepCopyTx(v1Tx)
+		inline.tx.Message.TransactionConfig = inline.tx.Message.TransactionConfig.WithComputeUnitLimit(MaxComputeUnitLimit)
+		inline.cfg.ComputeUnitLimit = 0
+		for retry := 0; retry < 2; retry++ {
+			built, err := txm.buildTx(t.Context(), inline, retry)
+			require.NoError(t, err)
+			require.Equal(t, uint32(MaxComputeUnitLimit), *built.Message.TransactionConfig.ComputeUnitLimit)
+		}
+	})
+
+	t.Run("non-zero configured limit overrides caller-provided limit", func(t *testing.T) {
+		inline := msg
+		inline.tx = utils.DeepCopyTx(v1Tx)
+		inline.tx.Message.TransactionConfig = inline.tx.Message.TransactionConfig.WithComputeUnitLimit(MaxComputeUnitLimit)
+		built, err := txm.buildTx(t.Context(), inline, 0)
+		require.NoError(t, err)
+		require.Equal(t, uint32(100_000), *built.Message.TransactionConfig.ComputeUnitLimit)
 	})
 }
 

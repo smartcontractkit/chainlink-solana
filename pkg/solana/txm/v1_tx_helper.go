@@ -89,10 +89,13 @@ func prepareTxForSimulation(tx *solanaGo.Transaction) error {
 }
 
 // setV1ComputeBudget sets the compute unit limit and the priority fee derived from the compute unit price on a V1 tx.
-// A computeUnitLimit of 0 falls back to the legacy runtime default since V1 treats an unset limit as 0 compute units.
 func setV1ComputeBudget(tx *solanaGo.Transaction, computeUnitLimit uint32, computeUnitPrice fees.ComputeUnitPrice) {
 	if computeUnitLimit == 0 {
-		computeUnitLimit = defaultV1ComputeUnitLimit(tx)
+		if existing := tx.Message.TransactionConfig.ComputeUnitLimit; existing != nil && *existing != 0 {
+			computeUnitLimit = *existing
+		} else {
+			computeUnitLimit = defaultV1ComputeUnitLimit(tx)
+		}
 	}
 	cfg := tx.Message.TransactionConfig.
 		WithComputeUnitLimit(computeUnitLimit).
