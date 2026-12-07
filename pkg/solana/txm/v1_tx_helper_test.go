@@ -92,6 +92,19 @@ func TestApplyComputeBudget(t *testing.T) {
 	})
 }
 
+func TestApplyComputeBudget_ClampsLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("v1 tx clamps limit and derives fee from clamped limit", func(t *testing.T) {
+		tx, err := toV1Tx(*newTransferTx(t, solanaGo.PublicKey{1}))
+		require.NoError(t, err)
+		require.NoError(t, applyComputeBudget(&tx, math.MaxUint32, 1_000))
+		require.Equal(t, uint32(MaxComputeUnitLimit), *tx.Message.TransactionConfig.ComputeUnitLimit)
+		require.Equal(t, uint64(1_400), *tx.Message.TransactionConfig.PriorityFee)
+	})
+
+}
+
 func TestApplyComputeBudget_V1ZeroLimit(t *testing.T) {
 	t.Parallel()
 
