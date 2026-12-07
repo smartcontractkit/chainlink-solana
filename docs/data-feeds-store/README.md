@@ -41,6 +41,8 @@ A data ID is 16 bytes, laid out like `DataId.sol`: a compact feed ID (bytes 0–
 
 The first three skips (invalid data ID, feed not set, write freeze) come before the permission check, so anyone can cause them by calling the store directly. Their events carry the sender, so indexers can ignore those not sent by a known forwarder.
 
+**The forward window.** A report is skipped as future-dated when its observation timestamp is more than the forward window (`max_observation_forward_secs`) ahead of the chain's clock. The window exists because the DON's clocks and the chain's clock drift slightly apart. A report stamped ahead of real time but inside the window, for example because of a DON clock error, is stored. Its timestamp becomes the feed's latest, and every later, correctly stamped report is skipped as `StaleReport` until real time passes it. That stall lasts at most the window, and it also stops the feed's linked DF1 feed. Meanwhile reads return the stalled round, whose `observations_timestamp` is ahead of the chain's clock. As on EVM, no instruction lowers a feed's latest timestamp, so keep the window small: a few minutes at most. A DON clock error affects every feed the DON writes while it lasts, and a second zone writing the same feeds doesn't help, because the latest timestamp is kept per feed rather than per sender.
+
 What still fails the whole transaction:
 
 - a malformed payload or metadata;

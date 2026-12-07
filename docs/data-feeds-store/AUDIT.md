@@ -161,6 +161,7 @@ The client crate offers each of these reads except `check_feed_permission` two w
 5. **Transmitters choose writable flags.** A wrongly read-only account aborts the transaction (§4, steps 10 and 11), and the forwarder's record of delivery reverts with it, so another transmitter delivers the report. A skip instead would mark the report delivered and lose the round for good. This costs liveness, not data, and only a faulty or malicious transmitter causes it.
 6. **Transaction limits cap batches.** The 64-account limit is the first one a batch reaches: a V1 transaction at F=5 holds at most 25 DF1-backed reports. A larger batch fails to send, without writing anything.
 7. **Upgrades change behavior at the same address.** The upgrade authority is the MCMS timelock, and version checks stop a layout change from silently clobbering accounts.
+8. **A future-dated report inside the forward window stalls its feed.** It becomes the latest round, and correctly stamped reports are skipped as stale until real time passes it: at most the window, for the feed and its linked DF1 feed. As on EVM, no instruction lowers the latest timestamp, so the window is kept small (README "The forward window").
 
 ## 10. Questions for auditors
 
