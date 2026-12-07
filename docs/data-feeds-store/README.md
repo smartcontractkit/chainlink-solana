@@ -75,7 +75,7 @@ Round IDs keep increasing for the life of a feed: the program is upgraded in pla
 
 **The `chainlink-solana-data-feeds-store` crate** (`contracts/crates/chainlink-solana-data-feeds-store`) offers every read the store gives readers, both ways. `read_latest_round`, `read_round`, `read_decimals`, `read_description` and `read_min_decimals` decode the feed account inside the customer's program, with no call. `latest_round`, `get_round`, `decimals`, `description` and `get_min_decimals` call the store. For an uninitialized account they check the feed PDA; for an existing feed they check its store-program owner, discriminator, version, the store state the caller trusts, the data ID and ring length. Valid feeds can only be created at their canonical PDA, so existing-feed reads rely on that creation invariant rather than recomputing the address. The call functions take that state as `expected_state` and refuse any other (`AccountMismatch`). The round reads also apply the program's freeze, decimals and rescaling checks, in the same order.
 
-**No read access control.** Any program can decode an account passed to it, so reads can't be gated. EVM's `getDataIds` becomes a `getProgramAccounts` query on the feed discriminator and `state` (account offset 72).
+**No read access control.** Any program can decode an account passed to it, so reads can't be gated. EVM's `getDataIds` becomes a `getProgramAccounts` query that filters on both the `Feed` discriminator (account offset 0) and `state` (account offset 72). Filter on both: the `state` bytes alone don't prove the account is a feed.
 
 ## Feed settings
 
@@ -130,6 +130,14 @@ A new build is proven before customers read it, then installed by upgrading the 
 2. Point a workflow, or a second zone, at both, and compare the shadow feeds with the live ones for an agreed period.
 3. Upgrade the main program to the exact binary that ran as the shadow, checked by its verified-build hash, through an MCMS proposal.
 4. To roll back, upgrade to the previous verified build (through the MCMS bypasser in an incident).
+
+Every build leaves out Anchor's built-in IDL instructions (the program's default `no-idl` feature), so no one else can claim the program's canonical IDL account. After each deployment or upgrade, the upgrade authority publishes the IDL as the program's canonical metadata with the Program Metadata program, which explorers read and only the upgrade authority can write:
+
+```bash
+npx @solana-program/program-metadata write idl <program ID> target/idl/data_feeds_store.json
+```
+
+Once the MCMS timelock holds the upgrade authority, that write needs the timelock's signature, so it goes through an MCMS proposal like the upgrade itself.
 
 Feed accounts keep their addresses, history and settings across a compatible upgrade. Store states, feeds and DF1 link markers have independent layout versions; an incompatible layout change bumps that account type's version and migrates its accounts explicitly.
 

@@ -13,7 +13,12 @@ no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
 cpi = ["no-entrypoint"]
-default = []
+# Every build leaves out Anchor's built-in IDL instructions. Without this feature, any account could
+# create the program's canonical IDL account before we do and decide what explorers show, and could
+# create program-owned accounts with chosen contents. The IDL is published instead as canonical
+# metadata through the Program Metadata program, which only the upgrade authority can write.
+# Generating the IDL file uses the separate `idl-build` feature and is not affected.
+default = ["no-idl"]
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
 [dependencies]
