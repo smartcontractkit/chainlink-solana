@@ -21,7 +21,10 @@
 //!   to the store state and data ID you pass. Valid feeds can only be created at their canonical
 //!   PDA, so existing-feed reads rely on that creation invariant rather than recomputing the
 //!   address. A correctly derived but uninitialized feed returns `NoDataPresent`; a wrong empty
-//!   address returns `AccountMismatch`.
+//!   address returns `AccountMismatch`. Decoding reads only the header fields it needs, in place,
+//!   and uses no heap memory, except for the string [`read_description`] returns. A program can
+//!   therefore decode any number of feeds in one instruction, even though a Solana program's
+//!   default heap is 32 KiB and is never freed within an instruction.
 //! - Calling runs the store's own read instruction, which makes the same account checks. Before
 //!   the call, the crate checks that the program is the store program and that the store state is
 //!   the one you pinned (`expected_state`). After the call, it accepts the answer only if the
@@ -40,14 +43,16 @@
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::get_return_data;
+use std::mem::{offset_of, size_of};
+
 use data_feeds_store::{
+    common::{ANCHOR_DISCRIMINATOR, FEED_ACCOUNT_VERSION},
     cpi::accounts::FeedRead,
-    instructions::reads::to_round,
+    data_id::to_seed,
+    instructions::reads::round_from_fields,
     logic,
-    state::Feed,
-    utils::{
-        decode_description, decode_feed_into, is_uninitialized, validate_feed_address, RingRef,
-    },
+    state::{feed_account_len, Feed},
+    utils::{decode_description, is_uninitialized, validate_feed_address, RingRef},
 };
 
 pub use data_feeds_store::common::STORED_DECIMALS;
@@ -58,25 +63,83 @@ pub use data_feeds_store::state::Round;
 pub use data_feeds_store::utils::feed_address;
 pub use data_feeds_store::ID as DATA_FEEDS_STORE_ID;
 
-/// Checks that `feed` is a feed account of the store program for `store_state` and `data_id`, and
-/// returns its header and its borrowed data.
+/// Reads a header field of type `T` from a feed account's data, given the field's offset in the
+/// `Feed` header. The read copies only the field's own bytes, onto the stack, so it uses no heap
+/// memory.
+fn field<T: bytemuck::AnyBitPattern>(data: &[u8], header_offset: usize) -> T {
+    let start = ANCHOR_DISCRIMINATOR + header_offset;
+    bytemuck::pod_read_unaligned(&data[start..start + size_of::<T>()])
+}
+
+/// The header fields that the decode reads use, read from a feed account's data.
+///
+/// The reads take only these fields instead of copying the whole 1,344-byte header. A copy would
+/// have to go to the heap, because the header is too large for a Solana program's stack frame,
+/// and the default heap of a Solana program is 32 KiB and never frees memory within an
+/// instruction. A program that read many feeds in one instruction would then run out of heap.
+/// Reading fields in place lets a program make any number of direct reads in one instruction.
+struct FeedFields {
+    frozen: u8,
+    min_decimals: u8,
+    round_id: u64,
+    max_stored_reports: u64,
+    latest_answer: i128,
+    latest_observations_timestamp: u64,
+    latest_recorded_timestamp: u64,
+}
+
+/// Checks that `feed` is a feed account of the store program for `store_state` and `data_id`,
+/// and returns the header fields the reads use, together with the borrowed account data. It makes
+/// the same checks, in the same order and with the same errors, as the program's
+/// `decode_feed_into`: the store program owns the account (`InvalidAccount`), the account is long
+/// enough and starts with the `Feed` discriminator (`InvalidAccount`), the layout version is
+/// current (`InvalidAccountVersion`), and the feed belongs to `store_state` and `data_id` and is
+/// long enough for its ring (`AccountMismatch`). It reads the header in place and uses no heap.
 fn decode<'a>(
     feed: &'a AccountInfo,
     store_state: &Pubkey,
     data_id: &[u8; 16],
-) -> Result<(Box<Feed>, std::cell::Ref<'a, &'a mut [u8]>)> {
+) -> Result<(FeedFields, std::cell::Ref<'a, &'a mut [u8]>)> {
     if is_uninitialized(feed) {
         validate_feed_address(feed, store_state, data_id)?;
         return Err(StoreError::NoDataPresent.into());
     }
     require_keys_eq!(*feed.owner, DATA_FEEDS_STORE_ID, StoreError::InvalidAccount);
     let data = feed.try_borrow_data()?;
-    let mut header: Box<Feed> = bytemuck::zeroed_box();
-    decode_feed_into(&data, store_state, data_id, &mut header)?;
-    Ok((header, data))
+    require!(
+        data.len() >= ANCHOR_DISCRIMINATOR + size_of::<Feed>()
+            && &data[..ANCHOR_DISCRIMINATOR] == Feed::DISCRIMINATOR,
+        StoreError::InvalidAccount
+    );
+    require_eq!(
+        field::<u8>(&data, offset_of!(Feed, version)),
+        FEED_ACCOUNT_VERSION,
+        StoreError::InvalidAccountVersion
+    );
+    let max_stored_reports: u64 = field(&data, offset_of!(Feed, max_stored_reports));
+    require!(
+        field::<Pubkey>(&data, offset_of!(Feed, state)) == *store_state
+            && field::<[u8; 32]>(&data, offset_of!(Feed, data_id)) == to_seed(data_id)
+            && data.len() >= feed_account_len(max_stored_reports),
+        StoreError::AccountMismatch
+    );
+    let fields = FeedFields {
+        frozen: field(&data, offset_of!(Feed, frozen)),
+        min_decimals: field(&data, offset_of!(Feed, min_decimals)),
+        round_id: field(&data, offset_of!(Feed, round_id)),
+        max_stored_reports,
+        latest_answer: field(&data, offset_of!(Feed, latest_answer)),
+        latest_observations_timestamp: field(
+            &data,
+            offset_of!(Feed, latest_observations_timestamp),
+        ),
+        latest_recorded_timestamp: field(&data, offset_of!(Feed, latest_recorded_timestamp)),
+    };
+    Ok((fields, data))
 }
 
-/// Returns the latest round of a data ID at `decimals`, decoded from its feed account.
+/// Returns the latest round of a data ID at `decimals`, decoded from its feed account. It uses no
+/// heap memory, so a program can make any number of these reads in one instruction.
 pub fn read_latest_round(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -88,10 +151,17 @@ pub fn read_latest_round(
         logic::check_decimals(decimals, STORED_DECIMALS).map_err(StoreError::from)?;
     }
     let (header, _) = decode(feed, store_state, &data_id)?;
-    to_round(&header, logic::latest_round(&header), decimals)
+    let round = logic::latest_round_from_fields(
+        header.round_id,
+        header.latest_answer,
+        header.latest_observations_timestamp,
+        header.latest_recorded_timestamp,
+    );
+    round_from_fields(header.min_decimals, header.frozen, round, decimals)
 }
 
-/// Returns a stored round of a data ID at `decimals`, decoded from its feed account.
+/// Returns a stored round of a data ID at `decimals`, decoded from its feed account. It uses no
+/// heap memory, so a program can make any number of these reads in one instruction.
 pub fn read_round(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -104,13 +174,18 @@ pub fn read_round(
         logic::check_decimals(decimals, STORED_DECIMALS).map_err(StoreError::from)?;
     }
     let (header, data) = decode(feed, store_state, &data_id)?;
-    let round = logic::stored_round(round_id, &header, &RingRef::new(&data[..]));
-    to_round(&header, round, decimals)
+    let round = logic::stored_round_from_fields(
+        round_id,
+        header.round_id,
+        header.max_stored_reports,
+        &RingRef::new(&data[..]),
+    );
+    round_from_fields(header.min_decimals, header.frozen, round, decimals)
 }
 
 /// Returns the decimals the store keeps answers in, which is 18 and also the most a read can ask
 /// for, after checking that `feed` is the data ID's feed account of `store_state`. It fails with
-/// `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one.
+/// `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one. It uses no heap memory.
 pub fn read_decimals(feed: &AccountInfo, store_state: &Pubkey, data_id: [u8; 16]) -> Result<u8> {
     let (header, _) = decode(feed, store_state, &data_id)?;
     require!(header.frozen == 0, StoreError::FeedFrozen);
@@ -119,19 +194,22 @@ pub fn read_decimals(feed: &AccountInfo, store_state: &Pubkey, data_id: [u8; 16]
 
 /// Returns the description of a data ID's feed, decoded from its feed account, or an empty string
 /// when none is set. It fails with `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen
-/// one.
+/// one. The returned `String` is the only heap memory it uses, at most 64 bytes.
 pub fn read_description(
     feed: &AccountInfo,
     store_state: &Pubkey,
     data_id: [u8; 16],
 ) -> Result<String> {
-    let (header, _) = decode(feed, store_state, &data_id)?;
+    let (header, data) = decode(feed, store_state, &data_id)?;
     require!(header.frozen == 0, StoreError::FeedFrozen);
-    Ok(decode_description(&header.description))
+    Ok(decode_description(&field(
+        &data,
+        offset_of!(Feed, description),
+    )))
 }
 
 /// Returns the fewest decimals a read of a data ID may ask for. It fails with `NoDataPresent` for
-/// an unset feed but does not check the read freeze.
+/// an unset feed but does not check the read freeze. It uses no heap memory.
 pub fn read_min_decimals(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -303,6 +381,90 @@ mod tests {
     use std::sync::Mutex;
 
     static RETURN_DATA: Mutex<Option<(Pubkey, Vec<u8>)>> = Mutex::new(None);
+
+    /// Wraps the system allocator so that a test can count the heap allocations made on its own
+    /// thread. Counting is on while `ALLOCATIONS` holds a number, and other test threads, which
+    /// run in parallel, are never counted.
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            ALLOCATIONS.with(|count| {
+                if let Some(n) = count.get() {
+                    count.set(Some(n + 1));
+                }
+            });
+            std::alloc::System.alloc(layout)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+            std::alloc::System.dealloc(ptr, layout)
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: CountingAllocator = CountingAllocator;
+
+    /// Runs `f` and returns how many heap allocations it made on this thread.
+    fn allocations(f: impl FnOnce()) -> usize {
+        ALLOCATIONS.with(|count| count.set(Some(0)));
+        f();
+        ALLOCATIONS.with(|count| count.replace(None).unwrap())
+    }
+
+    #[test]
+    fn decode_reads_use_no_heap() {
+        // A Solana program's default heap is 32 KiB and never frees memory within an
+        // instruction, so every decode read must leave the heap untouched for a program to make
+        // many of them. Each read runs 1,000 times here; a single 1,344-byte header copy per read
+        // would show up as 1,000 allocations.
+        // The counter itself works: one boxed value is one allocation.
+        assert_eq!(
+            allocations(|| drop(std::hint::black_box(Box::new(0u64)))),
+            1
+        );
+        let state = Pubkey::new_unique();
+        let id = [1u8; 16];
+        let mut data = feed_account(&state, &id, 3, false);
+        with_account(&mut data, &DATA_FEEDS_STORE_ID, |info| {
+            let reads = 1_000;
+            assert_eq!(
+                allocations(|| for _ in 0..reads {
+                    read_latest_round(info, &state, id, 8).unwrap();
+                }),
+                0
+            );
+            assert_eq!(
+                allocations(|| for _ in 0..reads {
+                    read_round(info, &state, id, 2, 8).unwrap();
+                }),
+                0
+            );
+            assert_eq!(
+                allocations(|| for _ in 0..reads {
+                    read_decimals(info, &state, id).unwrap();
+                }),
+                0
+            );
+            assert_eq!(
+                allocations(|| for _ in 0..reads {
+                    read_min_decimals(info, &state, id).unwrap();
+                }),
+                0
+            );
+            // The description read allocates only the `String` it returns.
+            assert_eq!(
+                allocations(|| {
+                    read_description(info, &state, id).unwrap();
+                }),
+                1
+            );
+        });
+    }
 
     struct Stubs;
     impl SyscallStubs for Stubs {
