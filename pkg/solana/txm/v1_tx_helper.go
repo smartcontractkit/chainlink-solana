@@ -59,6 +59,9 @@ func toV1Tx(tx solanaGo.Transaction) (solanaGo.Transaction, error) {
 // applyComputeBudget writes the compute unit limit and fee onto tx.
 // Legacy/v0 txs get ComputeBudget instructions; v1 txs get inline TransactionConfig.
 func applyComputeBudget(tx *solanaGo.Transaction, computeUnitLimit uint32, computeUnitPrice fees.ComputeUnitPrice) error {
+	// The runtime clamps the limit to MaxComputeUnitLimit. Clamp here too so the V1 inline
+	// priority fee (which the runtime charges in full) is derived from the limit actually applied.
+	computeUnitLimit = min(computeUnitLimit, MaxComputeUnitLimit)
 	if isV1Tx(tx) {
 		setV1ComputeBudget(tx, computeUnitLimit, computeUnitPrice)
 		return nil
