@@ -25,7 +25,10 @@
 //! - Calling runs the store's own read instruction, which makes the same account checks. Before
 //!   the call, the crate checks that the program is the store program and that the store state is
 //!   the one you pinned (`expected_state`). After the call, it accepts the answer only if the
-//!   store program returned it.
+//!   store program returned it. If the store refuses the read, for example with `NoDataPresent`
+//!   or `FeedFrozen`, the failed call fails your whole transaction, so your program never gets
+//!   the error back. A program that must handle a refusal, for example by falling back to another
+//!   source, has to use the decode functions.
 //!
 //! These checks prevent a reader given another store's or another data ID's feed from getting its
 //! price or description without noticing.
