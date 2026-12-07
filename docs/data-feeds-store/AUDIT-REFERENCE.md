@@ -65,7 +65,7 @@ The PDA `["state", store_id as u64 little-endian]`, created by `initialize`, own
 PDA `["feed", state, data_id_32]`, owned by the store. A 1,344-byte header (asserted) followed by the ring. The layout is public: readers decode it, and fields move only with a version bump. Offsets marked \* are const-asserted in `state.rs`. The current layout is the initial public version 1; development-era accounts are abandoned and recreated rather than migrated.
 
 - **Flags and timestamps:**
-  - `version: u8` (0): 2.
+  - `version: u8` (0): 1.
   - `frozen: u8` (1\*): the read freeze; round, decimals and description reads fail, `get_min_decimals` stays readable, and writes continue.
   - `min_decimals: u8` (2\*): fewest decimals a read may ask for, 18 at creation.
   - `writes_disabled: u8` (3): the write freeze; reports skipped, reads continue.
@@ -321,7 +321,7 @@ Accounts key the ID zero padded to 32 bytes (`to_seed`: the 16 bytes followed by
 - 6006 `AccountMismatch`: wrong PDA, key, state or data ID; a feed shorter than its ring; on unlink, a link marker holding another data ID; a wrong `df1_program` in `on_report`.
 - 6007 `InvalidAccountCount`: too few or leftover remaining accounts in `on_report` or `set_df1_feeds`.
 - 6008 `AccountNotWritable`: a read-only feed for a report that would be stored, or a read-only DF1 feed when `submit` would be called; a read-only feed in a setter; a read-only existing link marker.
-- 6009 `InvalidAccount`: a feed or link marker with the wrong owner, length or discriminator; in `on_report`, a state shorter than `StoreState` (a wrong owner or discriminator fails Anchor's own `AccountLoader` check first); a state of the wrong size in `initialize`.
+- 6009 `InvalidAccount`: a feed or link marker with the wrong owner, length or discriminator; in `on_report`, a state shorter than `StoreState` (a wrong owner or discriminator fails Anchor's own `AccountLoader` check first).
 - 6010 `FeedNotConfigured`: removing a feed-specific list that doesn't exist.
 - 6011 `InvalidMaxStoredReports`: ring size below 2, a default ring over 10 KiB, or growth over 10 KiB in one instruction.
 - 6012 `MaxStoredReportsNotIncreased`: new ring size not larger.
