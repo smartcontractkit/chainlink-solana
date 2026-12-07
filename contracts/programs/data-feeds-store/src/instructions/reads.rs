@@ -2,6 +2,11 @@
 //! ID, and the decimals it wants. Feed accounts are public too, so readers can also
 //! decode them without a call (see the `chainlink-solana-data-feeds-store` crate). These
 //! instructions are for readers who would rather call.
+//!
+//! No read checks how old an answer is. A feed that stops updating, for example during an outage
+//! or while a feed admin has disabled its writes, keeps serving its last round. Readers compare
+//! the round's timestamps with the chain's clock against the maximum age they accept.
+//! `observations_timestamp` can be up to the store's forward window ahead of the chain's clock.
 
 use anchor_lang::prelude::*;
 

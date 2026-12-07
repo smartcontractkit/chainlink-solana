@@ -35,6 +35,12 @@
 //! a frozen feed. `get_min_decimals` does not check the freeze. Missing feeds return
 //! `NoDataPresent`. Round IDs keep increasing for the life of a feed.
 //!
+//! No read checks how old an answer is. A feed that stops updating, for example during an outage
+//! or while a feed admin has disabled its writes, keeps serving its last round. Compare the
+//! round's timestamps with the chain's clock (`Clock::get()`) against the maximum age your
+//! program accepts. `observations_timestamp` can be up to the store's forward window ahead of the
+//! chain's clock, so an age computed from it can be negative.
+//!
 //! The store's `check_feed_permission` instruction, which says whether a workflow may write a data
 //! ID, is for tooling rather than readers, so the crate doesn't wrap it.
 
