@@ -133,7 +133,7 @@ Every state-changing context uses `#[event_cpi]`, which appends the event author
 
 **`recover_tokens(amount)`**. The owner recovers tokens sent to the store by mistake. Accounts: `owner`, `state`, `store_authority` (seeds and stored bump), `from` (token account with authority `store_authority` and mint `mint`), `to` (token account of `mint`), `mint`, `token_program` (Token or Token-2022 interface). `amount <= from.amount` else `InsufficientBalance`. `transfer_checked` signed by the store authority. Event `TokenRecovered`.
 
-**`recover_native(amount)`**. The owner recovers SOL sent to the store by mistake. Accounts: `owner`, `state`, `store_authority` (writable), `to` (any writable account), `system_program`. The amount must be at most the balance, and what is left must be 0 or rent-exempt, since the runtime refuses anything between (`InsufficientBalance`). System `transfer` signed by the store authority. Event `TokenRecovered` with `mint` default.
+**`recover_native(amount)`**. The owner recovers SOL sent to the store authority PDA by mistake; SOL sent to the state account, and tokens whose authority is the state PDA, can't be recovered. Accounts: `owner`, `state`, `store_authority` (writable), `to` (any writable account), `system_program`. The amount must be at most the balance, and what is left must be 0 or rent-exempt, since the runtime refuses anything between (`InsufficientBalance`). System `transfer` signed by the store authority. Event `TokenRecovered` with `mint` default.
 
 ### Feed admin, store-wide
 
