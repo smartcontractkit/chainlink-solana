@@ -1420,5 +1420,15 @@ describe("data feeds store", function () {
       await link(id, existing);
       await expectError(link(id, state.publicKey, true), "InvalidDf1Feed");
     });
+
+    it("only links DF1 feeds with at most 18 decimals", async () => {
+      // Rescaling an 18-decimal answer to more decimals multiplies it and can overflow, so a
+      // DF1 feed with 19 decimals is refused, even with its writes disabled.
+      const tooPrecise = await createDf1Feed(19);
+      await expectError(link(newDataId(), tooPrecise), "InvalidDf1Feed");
+      await expectError(link(newDataId(), tooPrecise, true), "InvalidDf1Feed");
+      // 18 decimals only divides by one, so it is accepted.
+      await link(newDataId(), await createDf1Feed(18));
+    });
   });
 });
