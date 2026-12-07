@@ -44,6 +44,36 @@ func validateV1Tx(tx solanaGo.Transaction) error {
 	return nil
 }
 
+const (
+	// maxTxSizeLegacy is the packet limit for legacy and v0 transactions (signatures included).
+	maxTxSizeLegacy = 1232
+	// maxTxSizeV1 is the cluster size cap for v1 transactions (signatures included).
+	maxTxSizeV1 = solanaGo.MaxTransactionSizeV1
+)
+
+// validateTxSize rejects transactions that would exceed the cluster size limit once the TXM has
+// added the compute budget (instructions or inline config) and the fee payer signature.
+func validateTxSize(tx solanaGo.Transaction) error {
+	sized := utils.DeepCopyTx(tx)
+	// Worst case values so every optional field that buildTx may add is accounted for.
+	if err := applyComputeBudget(&sized, MaxComputeUnitLimit, fees.ComputeUnitPrice(math.MaxUint64)); err != nil {
+		return fmt.Errorf("failed to apply compute budget for size check: %w", err)
+	}
+	sized.Signatures = append(sized.Signatures, solanaGo.Signature{})
+	raw, err := sized.MarshalBinary()
+	if err != nil {
+		return fmt.Errorf("failed to marshal tx for size check: %w", err)
+	}
+	limit := maxTxSizeLegacy
+	if isV1Tx(&tx) {
+		limit = maxTxSizeV1
+	}
+	if len(raw) > limit {
+		return fmt.Errorf("transaction size %d exceeds limit %d", len(raw), limit)
+	}
+	return nil
+}
+
 // toV1Tx returns a copy of tx with its message set to the V1 format.
 func toV1Tx(tx solanaGo.Transaction) (solanaGo.Transaction, error) {
 	v1Tx := utils.DeepCopyTx(tx)

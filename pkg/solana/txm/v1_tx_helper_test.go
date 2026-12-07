@@ -320,6 +320,24 @@ func TestTxm_Enqueue_V1(t *testing.T) {
 		require.Equal(t, commontypes.Pending, status)
 	})
 
+	t.Run("rejects oversized tx without storing it", func(t *testing.T) {
+		payer := solanaGo.PublicKey{1}
+		for _, v1 := range []bool{false, true} {
+			ix := solanaGo.NewInstruction(solanaGo.PublicKey{7}, solanaGo.AccountMetaSlice{solanaGo.Meta(payer).WRITE().SIGNER()}, make([]byte, 5000))
+			tx, err := solanaGo.NewTransaction([]solanaGo.Instruction{ix}, solanaGo.Hash{3}, solanaGo.TransactionPayer(payer))
+			require.NoError(t, err)
+			if v1 {
+				v1Tx, convErr := toV1Tx(*tx)
+				require.NoError(t, convErr)
+				tx = &v1Tx
+			}
+			txID := uuid.NewString()
+			require.ErrorContains(t, txm.Enqueue(ctx, "", tx, &txID, 100), "exceeds limit")
+			_, exists := txm.txs.GetTxState(txID)
+			require.False(t, exists)
+		}
+	})
+
 	t.Run("rejects invalid v1 tx", func(t *testing.T) {
 		require.ErrorContains(t, txm.Enqueue(ctx, "", nil, nil, 100), "tx is nil pointer")
 
@@ -328,4 +346,53 @@ func TestTxm_Enqueue_V1(t *testing.T) {
 		require.NoError(t, fees.SetComputeUnitLimit(&tx, 1_000))
 		require.ErrorContains(t, txm.Enqueue(ctx, "", &tx, nil, 100), "ComputeBudget instructions are not supported")
 	})
+}
+
+func TestValidateTxSize(t *testing.T) {
+	t.Parallel()
+	payer := solanaGo.PublicKey{1}
+
+	newDataTx := func(t *testing.T, v1 bool, dataLen int) solanaGo.Transaction {
+		t.Helper()
+		ix := solanaGo.NewInstruction(solanaGo.PublicKey{7}, solanaGo.AccountMetaSlice{solanaGo.Meta(payer).WRITE().SIGNER()}, make([]byte, dataLen))
+		tx, err := solanaGo.NewTransaction([]solanaGo.Instruction{ix}, solanaGo.Hash{3}, solanaGo.TransactionPayer(payer))
+		require.NoError(t, err)
+		if v1 {
+			v1Tx, err := toV1Tx(*tx)
+			require.NoError(t, err)
+			return v1Tx
+		}
+		return *tx
+	}
+
+	for _, tc := range []struct {
+		name  string
+		v1    bool
+		limit int
+	}{
+		{"legacy", false, maxTxSizeLegacy},
+		{"v1", true, maxTxSizeV1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// find the largest payload that is accepted
+			maxLen := 0
+			for n := 0; n <= tc.limit; n++ {
+				if validateTxSize(newDataTx(t, tc.v1, n)) != nil {
+					break
+				}
+				maxLen = n
+			}
+			require.Positive(t, maxLen)
+			require.NoError(t, validateTxSize(newDataTx(t, tc.v1, maxLen)))
+			require.ErrorContains(t, validateTxSize(newDataTx(t, tc.v1, maxLen+1)), "exceeds limit")
+
+			// the accepted tx must land exactly on the limit once built the way buildTx does
+			built := utils.DeepCopyTx(newDataTx(t, tc.v1, maxLen))
+			require.NoError(t, applyComputeBudget(&built, MaxComputeUnitLimit, 1))
+			built.Signatures = append(built.Signatures, solanaGo.Signature{})
+			raw, err := built.MarshalBinary()
+			require.NoError(t, err)
+			require.Equal(t, tc.limit, len(raw))
+		})
+	}
 }
