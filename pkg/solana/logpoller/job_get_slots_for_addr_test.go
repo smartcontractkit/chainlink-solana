@@ -142,4 +142,36 @@ func TestGetSlotsForAddressJob(t *testing.T) {
 		requireJobIsDone(t, secondJob.Done(), "expected second job to be done")
 		require.Equal(t, []uint64{19, 18}, actualSlots)
 	})
+	t.Run("Keeps upper bound when the first page is entirely above the range", func(t *testing.T) {
+		// The range is [10, 20]. All slots on the first page are newer than 20.
+		client := mocks.NewRPCClient(t)
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 40}, {Slot: 35, Signature: sig}}, nil).Once()
+		workers := mocks.NewWorkerGroup(t)
+		var secondJob *getSlotsForAddressJob
+		workers.EXPECT().Do(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, rawJob worker.Job) error {
+			job, ok := rawJob.(*getSlotsForAddressJob)
+			require.True(t, ok)
+			require.Equal(t, from, job.from)
+			// The next page job must keep to=20, not take the oldest slot of this page (35).
+			require.Equal(t, to, job.to)
+			require.Equal(t, sig, job.beforeSig)
+			secondJob = job
+			return nil
+		})
+		var actualSlots []uint64
+		firstJob := newGetSlotsForAddress(logger.TestSugared(t), client, workers, func(s uint64) {
+			actualSlots = append(actualSlots, s)
+		}, address, from, to)
+		require.NoError(t, firstJob.Run(t.Context()))
+		require.Empty(t, actualSlots)
+		require.NotNil(t, secondJob)
+
+		// Slots 30 and 21 are above the range and must be skipped.
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 30}, {Slot: 21}, {Slot: 20}, {Slot: 15}, {Slot: 9}}, nil).Once()
+		require.NoError(t, secondJob.Run(t.Context()))
+		requireJobIsDone(t, firstJob.Done(), "expected first job to be done")
+		require.Equal(t, []uint64{20, 15}, actualSlots)
+	})
 }
