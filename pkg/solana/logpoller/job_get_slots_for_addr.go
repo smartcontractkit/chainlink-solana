@@ -125,6 +125,7 @@ func (f *getSlotsForAddressJob) run(ctx context.Context) (bool, error) {
 		from:      f.from,
 		to:        min(f.to, oldestSig.Slot),
 		client:    f.client,
+		lggr:      f.lggr,
 		storeSlot: f.storeSlot,
 		done:      f.done,
 		workers:   f.workers,

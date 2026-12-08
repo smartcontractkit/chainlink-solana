@@ -174,4 +174,25 @@ func TestGetSlotsForAddressJob(t *testing.T) {
 		requireJobIsDone(t, firstJob.Done(), "expected first job to be done")
 		require.Equal(t, []uint64{20, 15}, actualSlots)
 	})
+	t.Run("Next page job logs history error without panic", func(t *testing.T) {
+		client := mocks.NewRPCClient(t)
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 20, Signature: sig}}, nil).Once()
+		workers := mocks.NewWorkerGroup(t)
+		var secondJob *getSlotsForAddressJob
+		workers.EXPECT().Do(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, rawJob worker.Job) error {
+			secondJob = rawJob.(*getSlotsForAddressJob)
+			return nil
+		})
+		lggr, observed := logger.TestObservedSugared(t, zapcore.DebugLevel)
+		firstJob := newGetSlotsForAddress(lggr, client, workers, func(uint64) {}, address, from, to)
+		require.NoError(t, firstJob.Run(t.Context()))
+		require.NotNil(t, secondJob)
+
+		// The history error on a later page goes to the critical log of the next page job.
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return(nil, errors.New(historyErrorMsg)).Once()
+		require.ErrorContains(t, secondJob.Run(t.Context()), historyErrorMsg)
+		tests.RequireLogMessage(t, observed, "RPC signaled that transaction history is not available")
+	})
 }
