@@ -12,7 +12,7 @@ use crate::{
     error::StoreError,
     event::*,
     state::{feed_account_len, StoreConfig, StoreState, WorkflowMetadata},
-    utils::{create_pda_account, is_uninitialized, validate_workflows, verify_feed_admin},
+    utils::{create_pda_account, is_uninitialized, validate_workflows},
 };
 
 /// Creates a store: its state account at the PDA `["state", store ID]`, with the upgrade authority
@@ -160,7 +160,6 @@ pub fn set_default_feed_metadata(
     validate_workflows(&workflow_metadata)?;
 
     let state = &mut ctx.accounts.state.load_mut()?;
-    verify_feed_admin(&ctx.accounts.feed_admin, &state.feed_admins)?;
 
     // The list is zeroed first, so a shorter list leaves no removed workflows in the public
     // layout.
@@ -181,7 +180,6 @@ pub fn set_max_observation_forward_duration(
     max_observation_forward_secs: u32,
 ) -> Result<()> {
     let state = &mut ctx.accounts.state.load_mut()?;
-    verify_feed_admin(&ctx.accounts.feed_admin, &state.feed_admins)?;
     state.max_observation_forward_secs = max_observation_forward_secs;
     emit_cpi!(MaxObservationForwardDurationSecondsUpdated {
         state: ctx.accounts.state.key(),

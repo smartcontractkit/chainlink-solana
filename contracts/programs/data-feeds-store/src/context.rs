@@ -64,27 +64,38 @@ pub struct AcceptOwnership<'info> {
     pub state: AccountLoader<'info, StoreState>,
 }
 
-/// The accounts of the feed admin instructions that change only the store state. The handler
-/// checks that the signer is a feed admin.
+/// The accounts of the feed admin instructions that change only the store state. Anchor checks
+/// that the signer is a feed admin before the handler runs.
 #[event_cpi]
 #[derive(Accounts)]
 pub struct FeedAdminState<'info> {
     pub feed_admin: Signer<'info>,
 
-    #[account(mut, constraint = state.load()?.version == STORE_STATE_VERSION @ StoreError::InvalidAccountVersion)]
+    // The admin check follows the version check, so it reads the admin list only from a state
+    // account of the expected layout.
+    #[account(
+        mut,
+        constraint = state.load()?.version == STORE_STATE_VERSION @ StoreError::InvalidAccountVersion,
+        constraint = state.load()?.feed_admins.binary_search(feed_admin.key).is_ok() @ StoreError::Unauthorized,
+    )]
     pub state: AccountLoader<'info, StoreState>,
 }
 
 /// The accounts of the feed admin instructions that change feeds. The feeds come as remaining
-/// accounts. The handler checks that the signer is a feed admin. The signer pays for any feed
-/// created or grown and for any DF1 link marker created.
+/// accounts. Anchor checks that the signer is a feed admin before the handler runs. The signer
+/// pays for any feed created or grown and for any DF1 link marker created.
 #[event_cpi]
 #[derive(Accounts)]
 pub struct FeedAdminAccounts<'info> {
     #[account(mut)]
     pub feed_admin: Signer<'info>,
 
-    #[account(constraint = state.load()?.version == STORE_STATE_VERSION @ StoreError::InvalidAccountVersion)]
+    // The admin check follows the version check, so it reads the admin list only from a state
+    // account of the expected layout.
+    #[account(
+        constraint = state.load()?.version == STORE_STATE_VERSION @ StoreError::InvalidAccountVersion,
+        constraint = state.load()?.feed_admins.binary_search(feed_admin.key).is_ok() @ StoreError::Unauthorized,
+    )]
     pub state: AccountLoader<'info, StoreState>,
 
     pub system_program: Program<'info, System>,

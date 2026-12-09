@@ -21,15 +21,15 @@ use crate::{
     utils::{
         create_pda_account, df1_link_address, encode_description, feed_address, is_uninitialized,
         load_feed_into, next_account, store_feed, validate_data_id, validate_workflows,
-        verify_feed_admin, EventEmitter,
+        EventEmitter,
     },
 };
 
-/// Checks that the signer is a feed admin, creates the feeds that don't exist yet, then runs `f`
-/// on each feed's header and writes the header back. One header buffer and one event emitter serve
-/// the whole call, because a program's heap is never freed. `FeedsCreated` is emitted first, so
-/// indexers that apply events in order see a feed created before its settings. The emitter is
-/// returned for events that cover the whole call.
+/// Creates the feeds that don't exist yet, then runs `f` on each feed's header and writes the
+/// header back. One header buffer and one event emitter serve the whole call, because a program's
+/// heap is never freed. `FeedsCreated` is emitted first, so indexers that apply events in order see
+/// a feed created before its settings. The emitter is returned for events that cover the whole
+/// call.
 fn update_feeds_with_events<'info>(
     ctx: &Context<'_, '_, 'info, 'info, FeedAdminAccounts<'info>>,
     data_ids: &[[u8; 16]],
@@ -38,7 +38,6 @@ fn update_feeds_with_events<'info>(
 ) -> Result<EventEmitter<'info>> {
     let (max_stored_reports, state_key) = {
         let state = ctx.accounts.state.load()?;
-        verify_feed_admin(&ctx.accounts.feed_admin, &state.feed_admins)?;
         (state.default_max_stored_reports, ctx.accounts.state.key())
     };
     require_eq!(data_ids.len(), feeds.len(), StoreError::ArrayLengthMismatch);
