@@ -162,6 +162,7 @@ The client crate offers each of these reads except `check_feed_permission` two w
 6. **Transaction limits cap batches.** The 64-account limit is the first one a batch reaches: a V1 transaction at F=5 holds at most 25 DF1-backed reports. A larger batch fails to send, without writing anything.
 7. **Upgrades change behavior at the same address.** The upgrade authority is the MCMS timelock, and version checks stop a layout change from silently clobbering accounts.
 8. **A future-dated report inside the forward window stalls its feed.** It becomes the latest round, and correctly stamped reports are skipped as stale until real time passes it: at most the window, for the feed and its linked DF1 feed. As on EVM, no instruction lowers the latest timestamp, so the window is kept small (README "The forward window").
+9. **A chain clock lagging real time by more than the window skips every report,** for example after a cluster halt, and those rounds are lost. A feed admin widens the window until the clock catches up, then restores it; where MCMS is the feed admin, through the MCMS bypasser (README "When the chain's clock falls behind").
 
 ## 10. Questions for auditors
 
