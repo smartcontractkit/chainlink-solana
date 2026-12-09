@@ -43,16 +43,17 @@
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::get_return_data;
-use std::mem::{offset_of, size_of};
+use std::mem::offset_of;
 
 use data_feeds_store::{
-    common::{ANCHOR_DISCRIMINATOR, FEED_ACCOUNT_VERSION},
     cpi::accounts::FeedRead,
-    data_id::to_seed,
     instructions::reads::round_from_fields,
     logic,
-    state::{feed_account_len, Feed},
-    utils::{decode_description, is_uninitialized, validate_feed_address, RingRef},
+    state::Feed,
+    utils::{
+        check_feed_data, decode_description, feed_field, is_uninitialized, validate_feed_address,
+        RingRef,
+    },
 };
 
 pub use data_feeds_store::common::STORED_DECIMALS;
@@ -62,14 +63,6 @@ pub use data_feeds_store::logic::{scale, ScaleError};
 pub use data_feeds_store::state::Round;
 pub use data_feeds_store::utils::feed_address;
 pub use data_feeds_store::ID as DATA_FEEDS_STORE_ID;
-
-/// Reads a header field of type `T` from a feed account's data, given the field's offset in the
-/// `Feed` header. The read copies only the field's own bytes, onto the stack, so it uses no heap
-/// memory.
-fn field<T: bytemuck::AnyBitPattern>(data: &[u8], header_offset: usize) -> T {
-    let start = ANCHOR_DISCRIMINATOR + header_offset;
-    bytemuck::pod_read_unaligned(&data[start..start + size_of::<T>()])
-}
 
 /// The header fields that the decode reads use, read from a feed account's data.
 ///
@@ -89,12 +82,10 @@ struct FeedFields {
 }
 
 /// Checks that `feed` is a feed account of the store program for `store_state` and `data_id`,
-/// and returns the header fields the reads use, together with the borrowed account data. It makes
-/// the same checks, in the same order and with the same errors, as the program's
-/// `decode_feed_into`: the store program owns the account (`InvalidAccount`), the account is long
-/// enough and starts with the `Feed` discriminator (`InvalidAccount`), the layout version is
-/// current (`InvalidAccountVersion`), and the feed belongs to `store_state` and `data_id` and is
-/// long enough for its ring (`AccountMismatch`). It reads the header in place and uses no heap.
+/// and returns the header fields the reads use, together with the borrowed account data. After
+/// checking the owner (`InvalidAccount`), it makes the program's own account checks through
+/// `check_feed_data`, the same function the program's `decode_feed_into` uses, so both read paths
+/// refuse the same accounts with the same errors. It reads the header in place and uses no heap.
 fn decode<'a>(
     feed: &'a AccountInfo,
     store_state: &Pubkey,
@@ -106,34 +97,18 @@ fn decode<'a>(
     }
     require_keys_eq!(*feed.owner, DATA_FEEDS_STORE_ID, StoreError::InvalidAccount);
     let data = feed.try_borrow_data()?;
-    require!(
-        data.len() >= ANCHOR_DISCRIMINATOR + size_of::<Feed>()
-            && &data[..ANCHOR_DISCRIMINATOR] == Feed::DISCRIMINATOR,
-        StoreError::InvalidAccount
-    );
-    require_eq!(
-        field::<u8>(&data, offset_of!(Feed, version)),
-        FEED_ACCOUNT_VERSION,
-        StoreError::InvalidAccountVersion
-    );
-    let max_stored_reports: u64 = field(&data, offset_of!(Feed, max_stored_reports));
-    require!(
-        field::<Pubkey>(&data, offset_of!(Feed, state)) == *store_state
-            && field::<[u8; 32]>(&data, offset_of!(Feed, data_id)) == to_seed(data_id)
-            && data.len() >= feed_account_len(max_stored_reports),
-        StoreError::AccountMismatch
-    );
+    check_feed_data(&data, store_state, data_id)?;
     let fields = FeedFields {
-        frozen: field(&data, offset_of!(Feed, frozen)),
-        min_decimals: field(&data, offset_of!(Feed, min_decimals)),
-        round_id: field(&data, offset_of!(Feed, round_id)),
-        max_stored_reports,
-        latest_answer: field(&data, offset_of!(Feed, latest_answer)),
-        latest_observations_timestamp: field(
+        frozen: feed_field(&data, offset_of!(Feed, frozen)),
+        min_decimals: feed_field(&data, offset_of!(Feed, min_decimals)),
+        round_id: feed_field(&data, offset_of!(Feed, round_id)),
+        max_stored_reports: feed_field(&data, offset_of!(Feed, max_stored_reports)),
+        latest_answer: feed_field(&data, offset_of!(Feed, latest_answer)),
+        latest_observations_timestamp: feed_field(
             &data,
             offset_of!(Feed, latest_observations_timestamp),
         ),
-        latest_recorded_timestamp: field(&data, offset_of!(Feed, latest_recorded_timestamp)),
+        latest_recorded_timestamp: feed_field(&data, offset_of!(Feed, latest_recorded_timestamp)),
     };
     Ok((fields, data))
 }
@@ -202,7 +177,7 @@ pub fn read_description(
 ) -> Result<String> {
     let (header, data) = decode(feed, store_state, &data_id)?;
     require!(header.frozen == 0, StoreError::FeedFrozen);
-    Ok(decode_description(&field(
+    Ok(decode_description(&feed_field(
         &data,
         offset_of!(Feed, description),
     )))
