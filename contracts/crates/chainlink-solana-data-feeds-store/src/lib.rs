@@ -25,9 +25,10 @@
 //!   A read that succeeds uses no heap memory, except for the string [`read_description`]
 //!   returns, so a program can decode any number of feeds in one instruction, even though a Solana
 //!   program's default heap is 32 KiB and is never freed within an instruction. A refused read
-//!   does use heap: Anchor allocates each error it returns. A program that expects many refusals
-//!   in one instruction, for example when it asks for many rounds that may have left the ring,
-//!   must limit how many reads it makes.
+//!   does use heap: Anchor allocates each error it returns, under 256 bytes in the crate's tests
+//!   (three allocations for `NoDataPresent`, five for a version mismatch, which also records the
+//!   two versions). A program that expects many refusals in one instruction, for example when it
+//!   asks for many rounds that may have left the ring, must limit how many reads it makes.
 //! - Calling runs the store's own read instruction, which makes the same account checks. Before
 //!   the call, the crate checks that the program is the store program and that the store state is
 //!   the one you pinned (`expected_state`). After the call, it accepts the answer only if the
@@ -369,19 +370,20 @@ mod tests {
     static RETURN_DATA: Mutex<Option<(Pubkey, Vec<u8>)>> = Mutex::new(None);
 
     /// Wraps the system allocator so that a test can count the heap allocations made on its own
-    /// thread. Counting is on while `ALLOCATIONS` holds a number, and other test threads, which
-    /// run in parallel, are never counted.
+    /// thread, and the bytes they request. Counting is on while `ALLOCATIONS` holds a value, and
+    /// other test threads, which run in parallel, are never counted.
     struct CountingAllocator;
 
     thread_local! {
-        static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+        static ALLOCATIONS: std::cell::Cell<Option<(usize, usize)>> =
+            const { std::cell::Cell::new(None) };
     }
 
     unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
         unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
             ALLOCATIONS.with(|count| {
-                if let Some(n) = count.get() {
-                    count.set(Some(n + 1));
+                if let Some((n, bytes)) = count.get() {
+                    count.set(Some((n + 1, bytes + layout.size())));
                 }
             });
             std::alloc::System.alloc(layout)
@@ -395,16 +397,18 @@ mod tests {
     #[global_allocator]
     static GLOBAL: CountingAllocator = CountingAllocator;
 
-    /// Runs `f` and returns how many heap allocations it made on this thread.
-    fn allocations(f: impl FnOnce()) -> usize {
-        ALLOCATIONS.with(|count| count.set(Some(0)));
+    /// Runs `f` and returns how many heap allocations it made on this thread and how many bytes
+    /// they requested.
+    fn heap_use(f: impl FnOnce()) -> (usize, usize) {
+        ALLOCATIONS.with(|count| count.set(Some((0, 0))));
         f();
         ALLOCATIONS.with(|count| count.replace(None).unwrap())
     }
 
-    /// How many heap allocations one refused decode read makes: Anchor boxes the error and
-    /// allocates its name and message.
-    const ERROR_ALLOCATIONS: usize = 3;
+    /// Runs `f` and returns how many heap allocations it made on this thread.
+    fn allocations(f: impl FnOnce()) -> usize {
+        heap_use(f).0
+    }
 
     #[test]
     fn decode_reads_use_no_heap() {
@@ -453,14 +457,24 @@ mod tests {
                 }),
                 1
             );
-            // A refused read allocates its error: Anchor boxes each error together with its name
-            // and message. The count is fixed, so a program can bound the heap that refusals use.
-            assert_eq!(
-                allocations(|| {
-                    read_round(info, &state, id, 99, 8).unwrap_err();
-                }),
-                ERROR_ALLOCATIONS
-            );
+            // A refused read allocates its error. For a refusal such as `NoDataPresent`, Anchor
+            // boxes the error and allocates its name and message: three allocations.
+            let missing = heap_use(|| {
+                read_round(info, &state, id, 99, 8).unwrap_err();
+            });
+            assert_eq!(missing.0, 3);
+            assert!(missing.1 < 256, "{missing:?}");
+        });
+        // A version mismatch is refused with `require_eq!`, which also records the two compared
+        // versions as strings: five allocations.
+        let mut data = feed_account(&state, &id, 3, false);
+        data[ANCHOR_DISCRIMINATOR] = FEED_ACCOUNT_VERSION + 1;
+        with_account(&mut data, &DATA_FEEDS_STORE_ID, |info| {
+            let version = heap_use(|| {
+                read_latest_round(info, &state, id, 8).unwrap_err();
+            });
+            assert_eq!(version.0, 5);
+            assert!(version.1 < 256, "{version:?}");
         });
     }
 
