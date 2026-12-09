@@ -76,7 +76,7 @@ PDA `["feed", state, data_id_32]`, owned by the store. A 1,344-byte header (asse
   - `_padding1: [u8; 6]` (26): zero bytes before `data_id`.
 - **Identity:**
   - `data_id: [u8; 32]` (32\*): the data ID zero padded.
-  - `state: Pubkey` (64\*): the owning store state. Account offset 72 is the `getProgramAccounts` filter.
+  - `state: Pubkey` (64\*): the owning store state. To list a store's feeds, filter `getProgramAccounts` on both the `Feed` discriminator (account offset 0) and `state` (account offset 72).
 - **Latest round and ring:**
   - `round_id: u64` (96\*): the latest round, 0 before the first.
   - `_reserved0: [u8; 8]` (104): kept for SVR's `visibleRoundId`.

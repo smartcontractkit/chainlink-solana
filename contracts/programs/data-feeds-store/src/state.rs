@@ -237,8 +237,10 @@ const_assert_eq!(size_of::<Feed>(), 1344);
 const_assert_eq!(size_of::<StoredReport>(), 48);
 const_assert_eq!(size_of::<Df1Link>(), 40);
 // These are the header offsets that readers decode feed accounts by; add 8 for Anchor's tag.
-// `state` (account bytes 72 to 104) is the filter for listing a store's feeds with
-// `getProgramAccounts`, the RPC call that lists a program's accounts.
+// To list a store's feeds with `getProgramAccounts`, the RPC call that lists a program's accounts,
+// filter on both the `Feed` discriminator (account bytes 0 to 8) and `state` (account bytes 72 to
+// 104). Filtering on `state` alone could also return other accounts the program owns that happen to
+// hold the same bytes at that offset.
 const_assert_eq!(std::mem::offset_of!(Feed, frozen), 1);
 const_assert_eq!(std::mem::offset_of!(Feed, min_decimals), 2);
 const_assert_eq!(std::mem::offset_of!(Feed, latest_observations_timestamp), 8);
