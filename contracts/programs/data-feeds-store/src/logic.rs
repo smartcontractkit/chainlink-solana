@@ -95,24 +95,54 @@ pub fn store_round(
 
 /// Returns the latest round, or `None` if the feed has never stored one.
 pub fn latest_round(feed: &Feed) -> Option<StoredRound> {
-    if feed.round_id == 0 {
+    latest_round_from_fields(
+        feed.round_id,
+        feed.latest_answer,
+        feed.latest_observations_timestamp,
+        feed.latest_recorded_timestamp,
+    )
+}
+
+/// Returns the latest round from the feed header's latest-round fields, or `None` if `round_id`
+/// is 0 because the feed has never stored a round. [`latest_round`] calls it with a whole header,
+/// and the client crate calls it with fields read straight from the account data.
+pub fn latest_round_from_fields(
+    round_id: u64,
+    answer: i128,
+    observations_timestamp: u64,
+    recorded_timestamp: u64,
+) -> Option<StoredRound> {
+    if round_id == 0 {
         return None;
     }
     Some(StoredRound {
-        round_id: feed.round_id,
-        answer: feed.latest_answer,
-        observations_timestamp: feed.latest_observations_timestamp,
-        recorded_timestamp: feed.latest_recorded_timestamp,
+        round_id,
+        answer,
+        observations_timestamp,
+        recorded_timestamp,
     })
 }
 
 /// Returns a stored round, or `None` if it was never stored or has since been overwritten in the
 /// ring.
 pub fn stored_round(round_id: u64, feed: &Feed, ring: &impl Ring) -> Option<StoredRound> {
-    if !round_in_window(round_id, feed.round_id, feed.max_stored_reports) {
+    stored_round_from_fields(round_id, feed.round_id, feed.max_stored_reports, ring)
+}
+
+/// Returns a stored round given the feed's latest round ID and ring size rather than its whole
+/// header, or `None` if the round was never stored or has since been overwritten in the ring.
+/// [`stored_round`] calls it with a whole header, and the client crate calls it with fields read
+/// straight from the account data.
+pub fn stored_round_from_fields(
+    round_id: u64,
+    latest_round_id: u64,
+    max_stored_reports: u64,
+    ring: &impl Ring,
+) -> Option<StoredRound> {
+    if !round_in_window(round_id, latest_round_id, max_stored_reports) {
         return None;
     }
-    let stored = ring.get(ring_index(round_id, feed.max_stored_reports));
+    let stored = ring.get(ring_index(round_id, max_stored_reports));
     Some(StoredRound {
         round_id,
         answer: stored.answer,

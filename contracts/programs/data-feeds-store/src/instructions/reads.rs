@@ -38,8 +38,21 @@ impl From<ScaleError> for StoreError {
 /// (`RoundsToZero`). The client crate's decode path calls this too, so both read paths refuse the
 /// same things.
 pub fn to_round(feed: &Feed, round: Option<StoredRound>, decimals: u8) -> Result<Round> {
-    logic::check_decimals(decimals, feed.min_decimals).map_err(StoreError::from)?;
-    require!(feed.frozen == 0, StoreError::FeedFrozen);
+    round_from_fields(feed.min_decimals, feed.frozen, round, decimals)
+}
+
+/// Turns a stored round into a read result at `decimals`, given the feed's `min_decimals` and
+/// `frozen` header fields rather than the whole header. It makes the same checks in the same order
+/// as [`to_round`], which calls it. The client crate's decode path calls it directly, because that
+/// path reads only the header fields it needs from the account data and never copies the header.
+pub fn round_from_fields(
+    min_decimals: u8,
+    frozen: u8,
+    round: Option<StoredRound>,
+    decimals: u8,
+) -> Result<Round> {
+    logic::check_decimals(decimals, min_decimals).map_err(StoreError::from)?;
+    require!(frozen == 0, StoreError::FeedFrozen);
     let round = round.ok_or(StoreError::NoDataPresent)?;
     Ok(Round {
         round_id: round.round_id,
