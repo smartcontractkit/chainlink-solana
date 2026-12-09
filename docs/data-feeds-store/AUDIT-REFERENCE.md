@@ -33,7 +33,7 @@ Build and test from `contracts`:
 
 - `anchor build` builds every workspace program and the IDLs.
 - `cargo test` runs the Rust unit and property tests of the program and the client crate.
-- `anchor test` runs `tests/data-feeds-store.spec.ts` (30 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
+- `anchor test` runs `tests/data-feeds-store.spec.ts` (31 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
 - `../scripts/test-data-feeds-store-wrong-versions.sh` builds the program and runs three additional instruction tests with preloaded wrong-version state, feed and link-marker accounts.
 - `go test ./gotests -run 'TestDataFeedsStore$' -v` runs the end-to-end suite through a real keystone forwarder at F=2 and F=5, and performs an in-place loader upgrade of the current binary mid-test. It does not test old-layout migration. It needs Docker for the local validator, and the validator must be able to upgrade a program it loaded at startup. On amd64 the test uses `anzaxyz/agave:v2.1.21`. The deployment framework's own Linux image, `solanalabs/solana:v1.18.26`, can't upgrade such a program, because it marks the program's data as executable. On arm64 the framework's default image works as it is.
 
@@ -182,7 +182,7 @@ Too few or leftover accounts: `InvalidAccountCount`.
 
 **Unlink.** The old link marker must pass the shared checks below and hold this data ID (`AccountMismatch`). It is cleared.
 
-**Link.** The DF1 feed's key must equal `new` (`AccountMismatch`). Creating, changing or enabling a link requires `df1::check_feed` against `state.df1_program` to pass (`InvalidDf1Feed`). Disabling an existing unchanged link skips that check, so it remains available if DF1's layout becomes unsupported. Its writer is not checked and it need not be writable. Then its link marker: an uninitialized one, at the right PDA, is created with the feed admin paying; an existing one must pass the shared checks and hold zero or this data ID (`Df1FeedAlreadyLinked`). The link marker is written with this data ID.
+**Link.** The DF1 feed's key must equal `new` (`AccountMismatch`). Creating, changing or enabling a link requires `df1::check_feed` against `state.df1_program` to pass and the DF1 feed to have at most 18 decimals (`df1::decimals_supported`); either failure gives `InvalidDf1Feed`. Disabling an existing unchanged link skips that check, so it remains available if DF1's layout becomes unsupported. Its writer is not checked and it need not be writable. Then its link marker: an uninitialized one, at the right PDA, is created with the feed admin paying; an existing one must pass the shared checks and hold zero or this data ID (`Df1FeedAlreadyLinked`). The link marker is written with this data ID.
 
 Shared link-marker checks:
 
@@ -292,7 +292,7 @@ The store reads DF1 `Transmissions` accounts at fixed Borsh offsets (`common::df
 
 The `submit` instruction built by `Submit::call` has program ID the DF1 program and accounts `[feed (writable), df1_writer (signer, read-only)]`. Its data is the submit discriminator, then `NewTransmission { timestamp: u64, answer: i128 }` in little-endian, with the report's u64 Unix-second observation timestamp. `check_round` has already required that timestamp to be at most `u32::MAX`, because DF1 stores it with an internal u32 cast. The call is signed with `["df1_writer", state, df1_writer_bump]`. No event is emitted on success: the `submit` inner instruction is the record.
 
-Rescaling (`df1::rescale`): for DF1 decimals `d <= 18`, `answer / 10^(18 − d)`, truncating toward zero. `check_round` skips a nonzero answer that would become zero with `RoundsToZero`; a genuine zero remains valid at supported decimal settings. For `d > 18`, `answer × 10^(d − 18)` with checked power and multiplication. Scale-factor or result overflow gives `None` and the `AnswerOverflow` skip; the exact store round is still stored. At `d >= 57` the scale factor itself overflows, so every answer, including zero, is rejected as `AnswerOverflow`.
+Rescaling (`df1::rescale`): for DF1 decimals `d <= 18`, `answer / 10^(18 − d)`, truncating toward zero. `check_round` skips a nonzero answer that would become zero with `RoundsToZero`; a genuine zero remains valid at supported decimal settings. For `d > 18`, `answer × 10^(d − 18)` with checked power and multiplication. `set_df1_feeds` no longer links such a feed, so this path is reached only by a link made before that check, or by a DF1 feed account its owner closes and recreates at the same address with more decimals. Scale-factor or result overflow gives `None` and the `AnswerOverflow` skip; the exact store round is still stored. At `d >= 57` the scale factor itself overflows, so every answer, including zero, is rejected as `AnswerOverflow`.
 
 What the store assumes about DF1:
 
@@ -337,7 +337,7 @@ Accounts key the ID zero padded to 32 bytes (`to_seed`: the 16 bytes followed by
 - 6022 `InsufficientBalance`: recovery amount above the balance, or leaving the store authority neither empty nor rent-exempt.
 - 6023 `InvalidAccountVersion`: a state, feed or link marker whose version differs from its current account-type version (store state 1, link marker 1, feed 1).
 - 6024 `Unauthorized`: signer not the owner, proposed owner, a feed admin, or the upgrade authority in `initialize`.
-- 6025 `InvalidDf1Feed`: `set_df1_feeds` given an account `check_feed` rejects when the link operation requires that check.
+- 6025 `InvalidDf1Feed`: `set_df1_feeds` given an account `check_feed` rejects, or a DF1 feed with more than 18 decimals, when the link operation requires those checks.
 - 6026 `InvalidDecimals`: read decimals below the minimum or above 18; `set_min_decimals` above 18.
 - 6027 `RoundsToZero`: a non-zero answer would read as zero.
 - 6028 `FeedFrozen`: round, decimals or description read of a frozen feed.

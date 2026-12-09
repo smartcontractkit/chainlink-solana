@@ -404,13 +404,17 @@ pub fn set_df1_feeds<'info>(
         if new != Pubkey::default() {
             let info = next_account(&mut links)?;
             require_keys_eq!(*info.key, new, StoreError::AccountMismatch);
-            // Only the layout is checked: the DF1 feed can be linked before its owner makes this
-            // store its writer. A new or changed link, and enabling an existing one, must be valid.
-            // Disabling an existing link stays available if DF1's layout becomes unsupported.
-            // Reports check the feed again before every `submit`.
+            // Only the layout and the decimals are checked: the DF1 feed can be linked before its
+            // owner makes this store its writer. A new or changed link, and enabling an existing
+            // one, must be valid. The DF1 feed must have at most 18 decimals, because rescaling an
+            // answer to more decimals multiplies it, which can overflow and then skips the DF1
+            // write. Disabling an existing link stays available if DF1's layout becomes
+            // unsupported. Reports check the feed again before every `submit`.
             if old != new || !write_disabled[i] {
+                let data = info.try_borrow_data()?;
                 require!(
-                    df1::check_feed(info.owner, &info.try_borrow_data()?, &df1_program).is_ok(),
+                    df1::check_feed(info.owner, &data, &df1_program).is_ok()
+                        && df1::decimals_supported(&data),
                     StoreError::InvalidDf1Feed
                 );
             }

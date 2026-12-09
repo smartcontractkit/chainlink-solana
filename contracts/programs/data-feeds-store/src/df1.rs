@@ -105,6 +105,17 @@ pub fn check_feed(
     Ok(())
 }
 
+/// Returns true if a DF1 feed's decimals are at most the store's 18, so that rescaling an answer
+/// to them only divides. A DF1 feed with more decimals would need the store to multiply its
+/// answers. That overflows an `i128` for very large answers, and for every answer once the DF1 feed
+/// has 57 or more decimals; each such round then skips its DF1 write with `AnswerOverflow`.
+/// `set_df1_feeds` refuses to link such a feed rather than leave it open to skipped writes. `data`
+/// must already have passed [`check_feed`], which guarantees that the account is long enough to
+/// hold the decimals byte.
+pub fn decimals_supported(data: &[u8]) -> bool {
+    data[df1::DECIMALS] <= STORED_DECIMALS
+}
+
 /// Rescales an answer from 18 decimals to a DF1 feed's decimals, truncating toward zero. Returns
 /// `None` if the scale factor or result overflows. [`check_round`] rejects a non-zero answer that
 /// would become zero.
@@ -285,6 +296,15 @@ mod tests {
             obs,
             123_456_789_012 * E18 / 1000,
         )
+    }
+
+    #[test]
+    fn supports_only_feeds_with_at_most_18_decimals() {
+        let writer = Pubkey::new_unique();
+        for (decimals, supported) in [(0, true), (8, true), (18, true), (19, false), (255, false)] {
+            let data = feed(&writer, decimals, 4, 0, 0, 0);
+            assert_eq!(decimals_supported(&data), supported, "decimals {decimals}");
+        }
     }
 
     #[test]

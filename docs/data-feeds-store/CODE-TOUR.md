@@ -158,7 +158,7 @@ So the setters themselves are short:
 
 Two setters do more than change a field:
 
-- **`set_df1_feeds` links a data ID to a DF1 feed.** Creating, changing or enabling a link checks that the account really is a DF1 feed that `submit` can write. Disabling an existing unchanged link skips that layout check, so it remains available if DF1's layout becomes unsupported. The link marker ensures no two data IDs link one DF1 feed. The marker is created on a DF1 feed's first link and cleared, not closed, on unlink. Closing an account means the program moves its SOL out by editing balances directly, and Solana rejects that if the same instruction later calls another program, which `set_df1_feeds` may do to create the next feed or marker.
+- **`set_df1_feeds` links a data ID to a DF1 feed.** Creating, changing or enabling a link checks that the account really is a DF1 feed that `submit` can write, with at most 18 decimals so that rescaling an answer only divides. Disabling an existing unchanged link skips that layout check, so it remains available if DF1's layout becomes unsupported. The link marker ensures no two data IDs link one DF1 feed. The marker is created on a DF1 feed's first link and cleared, not closed, on unlink. Closing an account means the program moves its SOL out by editing balances directly, and Solana rejects that if the same instruction later calls another program, which `set_df1_feeds` may do to create the next feed or marker.
 - **`set_max_stored_reports` grows a feed's ring.** It only grows, and only before the ring has wrapped. For example, in a ring of 4, round 5 overwrites slot 1 (5 mod 4). If the ring then grew to 8, a read of round 5 would look in slot 5 and not find it. Before a wrap, every round sits in the slot equal to its round ID, so growing is safe.
   Solana lets an account grow by at most 10 KiB per instruction, counted from its size when the instruction started, so one call adds at most 213 rounds. The feed admin tops up the rent, then the account is resized.
 
@@ -225,7 +225,7 @@ Many of the program's checks and patterns, which a Solidity reader may not expec
 
 There are four layers, from fastest to most realistic. Commands run from `contracts/`.
 
-- **Rust unit tests** sit at the bottom of the files they test, in a `mod tests` block (`logic.rs`, `df1.rs`, `data_id.rs`, `event.rs`, and the client crate). There are 33 across the program and client crate. They check the pure pieces: the ring, ordering and bounds, scaling, DF1 layout, answer and timestamp checks, and that events encode the way indexers expect. Run with `cargo test`.
+- **Rust unit tests** sit at the bottom of the files they test, in a `mod tests` block (`logic.rs`, `df1.rs`, `data_id.rs`, `event.rs`, and the client crate). There are 34 across the program and client crate. They check the pure pieces: the ring, ordering and bounds, scaling, DF1 layout, answer and timestamp checks, and that events encode the way indexers expect. Run with `cargo test`.
 - **Property tests**, in `mod properties` inside `logic.rs` and `df1.rs`, generate thousands of random cases and compare the code with a simple model:
 
   - the ring serves exactly the last rounds, and growing before a wrap loses none;
@@ -234,7 +234,7 @@ There are four layers, from fastest to most realistic. Commands run from `contra
 
   They run with `cargo test` too.
 
-- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 30 tests) deploys the program to a local Solana node and drives it from TypeScript:
+- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 31 tests) deploys the program to a local Solana node and drives it from TypeScript:
 
   - a broad set of instructions and their callers;
   - skips and aborts, with the events decoded;
