@@ -252,6 +252,14 @@ const_assert_eq!(std::mem::offset_of!(Feed, latest_answer), 128);
 const_assert_eq!(std::mem::offset_of!(Feed, description), 144);
 const_assert_eq!(std::mem::offset_of!(Feed, df1_feed), 208);
 const_assert_eq!(std::mem::offset_of!(Feed, specific_workflow_metadata), 272);
+// The ring entry fields that `get_round` and the client crate's `read_round` read, at offsets
+// from the start of each entry in the ring.
+const_assert_eq!(std::mem::offset_of!(StoredReport, answer), 0);
+const_assert_eq!(
+    std::mem::offset_of!(StoredReport, observations_timestamp),
+    16
+);
+const_assert_eq!(std::mem::offset_of!(StoredReport, recorded_timestamp), 24);
 
 // ================================================================
 // │                Instruction arguments and returns             │
