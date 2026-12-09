@@ -140,12 +140,11 @@ This matters because a PDA's signature is the store vouching for something. If o
 
 ## 6. Feed admin settings: one helper, many setters
 
-`instructions/feeds.rs` looks long, but most of it is one pattern repeated. Every per-feed setter takes a list of data IDs, with their feed accounts as the remaining accounts, and hands both to the shared helper `update_feeds` along with a small function saying what to change. The helper then, for each data ID:
+`instructions/feeds.rs` looks long, but most of it is one pattern repeated. Every per-feed setter takes a list of data IDs, with their feed accounts as the remaining accounts, and hands both to the shared helper `update_feeds` along with a small function saying what to change. Before any setter runs, the account constraints in `context.rs` check that the caller is a feed admin, so no setter can leave that check out. The helper then, for each data ID:
 
-1. **Checks the caller is a feed admin.**
-2. **Creates the feed if it doesn't exist yet.** It checks the account passed is that data ID's PDA, then creates it with the feed admin paying the rent, filling in the defaults (version, 18 minimum decimals, the store's default ring size).
-3. **Otherwise loads the feed** and checks it really belongs to this store and data ID.
-4. **Runs the setter's change** on the header and saves it back.
+1. **Creates the feed if it doesn't exist yet.** It checks the account passed is that data ID's PDA, then creates it with the feed admin paying the rent, filling in the defaults (version, 18 minimum decimals, the store's default ring size).
+2. **Otherwise loads the feed** and checks it really belongs to this store and data ID.
+3. **Runs the setter's change** on the header and saves it back.
 
 It emits one `FeedsCreated` event first, listing every feed it created, so an indexer reading events in order sees a feed created before its settings. Then come each setter's own events.
 
@@ -234,7 +233,7 @@ There are four layers, from fastest to most realistic. Commands run from `contra
 
   They run with `cargo test` too.
 
-- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 30 tests) deploys the program to a local Solana node and drives it from TypeScript:
+- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 31 tests) deploys the program to a local Solana node and drives it from TypeScript:
 
   - a broad set of instructions and their callers;
   - skips and aborts, with the events decoded;
