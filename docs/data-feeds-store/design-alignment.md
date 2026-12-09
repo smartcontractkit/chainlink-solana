@@ -220,7 +220,7 @@ There are two ID schemes in use. **Derived IDs**, used here, are built from the 
 
 1. Deploy the candidate build under a second program ID on mainnet, with its own store and feeds.
 2. Have a workflow, or a second zone, write to both, and compare the shadow feeds with the live ones for an agreed period.
-3. Upgrade the main program to the exact build that ran as the shadow, checked by its verified-build hash, through an MCMS proposal.
+3. Upgrade the main program, through an MCMS proposal, to a verifiable build of the release commit. The shadow ran a build of that same commit with only its `declare_id!` set to the shadow's program ID, so the two builds' hashes differ: check that the main build is a verifiable build of the release commit and that the shadow's source differed from it only in the `declare_id!` line.
 4. To roll back, upgrade back to the previous verified build, through the MCMS bypasser in an incident.
 
 Customers on DF1 feeds also keep their own switch: a DF1 feed's writer moves to the store only after the two have been compared, and moves back with `set_writer` (decision 11).
