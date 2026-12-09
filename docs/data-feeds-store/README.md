@@ -134,7 +134,7 @@ A new build is proven before customers read it, then installed by upgrading the 
 
 1. Deploy the candidate build under a second program ID on mainnet, with its own store and feeds.
 2. Point a workflow, or a second zone, at both, and compare the shadow feeds with the live ones for an agreed period.
-3. Upgrade the main program, through an MCMS proposal, to a build of the same commit that ran as the shadow. The program compiles in its own ID with `declare_id!`, so the shadow and main builds differ in that one constant and their hashes differ. Check that the main build is a verifiable build of that commit, and that its source differs from the shadow's only in the program ID. Readers built with the client crate check that compiled-in ID too, so they read only the main deployment, not the shadow.
+3. Upgrade the main program, through an MCMS proposal, to a verifiable build of the release commit. The shadow ran a build of that same commit with one change: its `declare_id!` set to the shadow's program ID. The program compiles in its own ID, so the two builds' hashes differ. Check that the main build is a verifiable build of the release commit, and that the shadow's source differed from it only in the `declare_id!` line. Readers built with the client crate check that compiled-in ID too, so they read only the main deployment, not the shadow.
 4. To roll back, upgrade to the previous verified build (through the MCMS bypasser in an incident).
 
 Feed accounts keep their addresses, history and settings across a compatible upgrade. Store states, feeds and DF1 link markers have independent layout versions; an incompatible layout change bumps that account type's version and migrates its accounts explicitly.
