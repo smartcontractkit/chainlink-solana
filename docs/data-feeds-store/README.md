@@ -46,7 +46,8 @@ What still fails the whole transaction:
 - a malformed payload or metadata;
 - an initialized account that isn't the data ID's feed, or a missing or wrong linked DF1 feed (an empty account in a feed's position is skipped as a feed that hasn't been set);
 - a feed passed read-only, for a report that would be stored;
-- a linked DF1 feed passed read-only when the store would write DF1 (see "DF1 feeds").
+- a linked DF1 feed passed read-only when the store would write DF1 (see "DF1 feeds");
+- a DF1 program that can't take rounds, for example after its upgrade authority closes it or deploys a version with a new failure mode: its `submit` call fails, and with it every transaction carrying a report that would write DF1 (see "If the DF1 program can't take rounds").
 
 Why a read-only account aborts rather than skips: the transmitter chooses which accounts are writable, and the DON's signature, which the forwarder checks, doesn't cover that choice. Only a faulty or malicious transmitter passes a needed account read-only. A skip would mark the report delivered and lose the round, while an abort lets another transmitter deliver it.
 
@@ -114,6 +115,8 @@ So unlinking passes one account, linking or re-linking the same DF1 feed two, an
 - that DF1's round counter won't overflow.
 
 If any check fails, the DF1 write is skipped with `Df1WriteSkipped { reason }` and the round is still stored. Each feed also has a switch, `df1_write_disabled`, that stops only its DF1 write. The DF1 feed has to be writable only when `submit` is called. So while a link is disabled, or before the cutover, the DF1 feed can be passed read-only, and store transactions don't compete with OCR2's for a write lock on the account OCR2 writes.
+
+**If the DF1 program can't take rounds.** The store checks the linked DF1 feed account before calling `submit`, but checks the DF1 program only by its address. If the program can't run, for example because its upgrade authority closed it or deployed a version with a new failure mode, every `submit` call fails. Each transaction carrying a report that would write DF1 then reverts, including the reports in it for feeds with no DF1 link. To unblock them, call `set_df1_feeds` with `write_disabled = true` for each linked data ID, keeping its DF1 feed. The store then skips the DF1 write before the call (`Df1WriteSkipped` with reason `Disabled`), and the accounts that already-signed reports carry stay valid. Unlinking would also stop the calls, but it changes those accounts, so it aborts the batches already signed with the DF1 feed.
 
 **Cutover, per feed:**
 
