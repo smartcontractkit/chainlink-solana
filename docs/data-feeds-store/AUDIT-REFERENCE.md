@@ -141,7 +141,7 @@ Both use `FeedAdminState` (`feed_admin` signer, writable `state`); the signer mu
 
 **`set_default_feed_metadata(workflow_metadata)`**. Replaces the store-wide default workflow list. At most 16 entries (`MaxEntriesExceeded`); this is checked before the feed admin check, so even a caller who isn't a feed admin gets this error for a list that is too long. Each entry needs a non-default sender and a non-zero owner (`InvalidAddress`) and a non-zero name (`InvalidWorkflowName`). Duplicates are not rejected, and the slots a shorter list frees are zeroed. The list may be empty. On EVM the default list can only be replaced; here an empty list leaves only feeds with their own list writable, which revokes a compromised default workflow at once. Event `DefaultFeedMetadataSet`.
 
-**`set_max_observation_forward_duration(max_observation_forward_secs)`**. Sets the forward window to any `u32`. Event `MaxObservationForwardDurationSecondsUpdated`. Widen the window while the chain's clock lags real time by more than it, for example after a cluster halt, and restore it afterwards; a wider window also lets a future-dated report stall a feed for longer (README "Reports").
+**`set_max_observation_forward_duration(max_observation_forward_secs)`**. Sets the forward window to any `u32`. Event `MaxObservationForwardDurationSecondsUpdated`. Widen the window while the chain's clock lags real time by more than it, for example after a cluster halt, and restore it afterwards; a wider window also lets a future-dated report stall a feed for longer (README "When the chain's clock falls behind").
 
 ### Feed admin, per feed
 
