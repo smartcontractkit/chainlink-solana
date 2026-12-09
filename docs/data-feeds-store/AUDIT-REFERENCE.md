@@ -155,7 +155,7 @@ All use `FeedAdminAccounts`: `feed_admin` (writable signer, pays rent), `state` 
    - otherwise load it with `load_feed_into`: owner, length and discriminator (`InvalidAccount`), version (`InvalidAccountVersion`), state, data ID and ring length (`AccountMismatch`).
 4. Apply the setter to the header, then write it back (`AccountNotWritable` if read-only).
 
-**`set_feeds(data_ids, descriptions, workflow_metadata)`**. Lengths equal (`ArrayLengthMismatch`); metadata at most 16 and valid. Sets each description (`DescriptionTooLong` over 64 bytes, `InvalidDescription` if it contains NUL), emitting `FeedDescriptionSet` per feed. A non-empty `workflow_metadata` becomes every feed's own list, with one `SpecificFeedMetadataSet` for the whole call after the per-feed events. An empty list leaves each feed's list unchanged.
+**`set_feeds(data_ids, descriptions, workflow_metadata)`**. Lengths equal (`ArrayLengthMismatch`); metadata at most 16 and valid. Sets each description (`DescriptionTooLong` over 64 bytes, `InvalidDescription` if it contains NUL), emitting `FeedDescriptionSet` per feed. A non-empty `workflow_metadata` becomes every feed's own list, with one `SpecificFeedMetadataSet` for the whole call after the per-feed events. An empty list leaves each feed's list unchanged. It takes no answer bounds: a feed it creates accepts any answer until `set_min_max_answers` runs, which can be in the same transaction.
 
 **`set_feed_descriptions(data_ids, descriptions)`**. As the description part of `set_feeds`; an empty string clears.
 
