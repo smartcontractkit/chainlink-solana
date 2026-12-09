@@ -131,13 +131,13 @@ A new build is proven before customers read it, then installed by upgrading the 
 3. Upgrade the main program to the exact binary that ran as the shadow, checked by its verified-build hash, through an MCMS proposal.
 4. To roll back, upgrade to the previous verified build (through the MCMS bypasser in an incident).
 
-Every build leaves out Anchor's built-in IDL instructions (the program's default `no-idl` feature), so no one else can claim the program's canonical IDL account. After each deployment or upgrade, the upgrade authority publishes the IDL as the program's canonical metadata with the Program Metadata program, which explorers read and only the upgrade authority can write:
+Every build leaves out Anchor's built-in IDL instructions (the program's default `no-idl` feature), so no one else can claim the program's canonical IDL account. After each deployment or upgrade, the upgrade authority publishes the IDL as the program's canonical metadata with the Program Metadata program. Only the program's upgrade authority, or an additional authority it sets with the CLI's `set-authority`, can write canonical metadata, and clients read it back with the CLI's `fetch idl <program ID>`:
 
 ```bash
 npx @solana-program/program-metadata write idl <program ID> target/idl/data_feeds_store.json
 ```
 
-The command above signs with a local keypair, which works only while that keypair is the upgrade authority, as for the first deployment. Once the MCMS timelock holds the upgrade authority, the metadata write needs the timelock's signature, so it is built as an instruction for an MCMS proposal, like the upgrade itself, rather than sent from a local keypair.
+The command above signs with a local keypair, which works only while that keypair is the upgrade authority, as for the first deployment. Once the MCMS timelock holds the upgrade authority, the metadata write needs the timelock's signature. Build its transactions with the CLI's `--export <timelock signer address>` option, which exports them instead of sending them, and put their instructions in an MCMS proposal, like the upgrade itself. If the IDL doesn't fit in one transaction, the CLI writes it over several, so the proposal carries several instructions.
 
 Feed accounts keep their addresses, history and settings across a compatible upgrade. Store states, feeds and DF1 link markers have independent layout versions; an incompatible layout change bumps that account type's version and migrates its accounts explicitly.
 
