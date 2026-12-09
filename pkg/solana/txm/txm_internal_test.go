@@ -1960,3 +1960,82 @@ func TestTxm_DependencyTx(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestTxm_AnySignatureOnChain(t *testing.T) {
+	t.Parallel()
+	sig1, sig2 := randomSignature(t), randomSignature(t)
+
+	run := func(t *testing.T, statuses []*rpc.SignatureStatusesResult, statusErr error) (bool, error) {
+		mc := mocks.NewReaderWriter(t)
+		mc.On("SignatureStatuses", mock.Anything, []solana.Signature{sig1, sig2}).Return(statuses, statusErr).Once()
+		txm := &Txm{lggr: logger.Test(t)}
+		return txm.anySignatureOnChain(t.Context(), mc, []solana.Signature{sig1, sig2})
+	}
+
+	t.Run("none found", func(t *testing.T) {
+		t.Parallel()
+		got, err := run(t, []*rpc.SignatureStatusesResult{nil, nil}, nil)
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+	t.Run("one landed", func(t *testing.T) {
+		t.Parallel()
+		got, err := run(t, []*rpc.SignatureStatusesResult{nil, {ConfirmationStatus: rpc.ConfirmationStatusProcessed}}, nil)
+		require.NoError(t, err)
+		require.True(t, got)
+	})
+	t.Run("landed with execution error still counts", func(t *testing.T) {
+		t.Parallel()
+		got, err := run(t, []*rpc.SignatureStatusesResult{{Err: map[string]any{"InstructionError": []any{0, "x"}}}, nil}, nil)
+		require.NoError(t, err)
+		require.True(t, got)
+	})
+	t.Run("BlockhashNotFound does not count", func(t *testing.T) {
+		t.Parallel()
+		got, err := run(t, []*rpc.SignatureStatusesResult{{Err: "BlockhashNotFound"}, nil}, nil)
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+	t.Run("rpc error propagates", func(t *testing.T) {
+		t.Parallel()
+		_, err := run(t, nil, errors.New("rpc down"))
+		require.Error(t, err)
+	})
+}
+
+func TestTxm_RebroadcastExpiredTxs_SkipsWhenSignatureOnChain(t *testing.T) {
+	t.Parallel()
+	txs := newPendingTxContext()
+	id := uuid.NewString()
+	sig := randomSignature(t)
+	msg := pendingTx{id: id, lastValidBlockHeight: 10}
+	require.NoError(t, txs.New(msg))
+	require.NoError(t, txs.OnBroadcasted(msg))
+	require.NoError(t, txs.AddSignature(func() {}, id, sig))
+
+	mc := mocks.NewReaderWriter(t)
+	mc.On("GetLatestBlockHeight", mock.Anything).Return(uint64(100), nil)
+	mc.On("LatestBlockhash", mock.Anything).Return(&rpc.GetLatestBlockhashResult{
+		Value: &rpc.LatestBlockhashResult{Blockhash: solana.HashFromBytes(GetRandomPubKey(t).Bytes()), LastValidBlockHeight: 200},
+	}, nil)
+	// original landed, but the confirm loop has not observed it yet
+	mc.On("SignatureStatuses", mock.Anything, []solana.Signature{sig}).
+		Return([]*rpc.SignatureStatusesResult{{ConfirmationStatus: rpc.ConfirmationStatusProcessed}}, nil).Once()
+
+	var sent atomic.Int32
+	txm := &Txm{
+		lggr: logger.Test(t),
+		txs:  txs,
+		sendTx: func(context.Context, *solana.Transaction) (solana.Signature, error) {
+			sent.Add(1)
+			return solana.Signature{}, nil
+		},
+	}
+	txm.rebroadcastExpiredTxs(t.Context(), mc)
+
+	require.Zero(t, sent.Load(), "must not rebuild/resend")
+	got, err := txs.GetPendingTx(id)
+	require.NoError(t, err)
+	require.Equal(t, []solana.Signature{sig}, got.signatures, "original signature stays tracked")
+	require.Equal(t, utils.Broadcasted, got.state)
+}
