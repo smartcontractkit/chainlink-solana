@@ -389,6 +389,8 @@ Reports (one per report; a DF1 skip adds `Df1WriteSkipped` before `FeedUpdated`)
 - `Df1WriteSkipped { data_id, df1_feed, reason }`. `Df1SkipReason`'s Borsh variants, in order, are `Disabled`, `NotPassed`, `InvalidAccount`, `InvalidVersion`, `NotWriter`, `Stale`, `AnswerOverflow`, `RoundIdOverflow`, `RoundsToZero`, `TimestampOverflow`.
 - `FeedUpdated { data_id, round_id, observations_timestamp, answer }`.
 
+The events after the permission check don't carry the sender, matching EVM's `DataFeedsStore` and `DataFeedsCache` and Stellar's cache, whose corresponding events don't either. An indexer that needs it takes it from the `on_report` instruction's `forwarder_authority` account, or from the forwarder's `ReportProcessed` event in the same transaction.
+
 ## 9. Limits and measurements
 
 Runtime limits the design works within:

@@ -39,7 +39,7 @@ A data ID is 16 bytes, laid out like `DataId.sol`: a compact feed ID (bytes 0–
 - its workflow isn't allowed (`InvalidUpdatePermission`);
 - it is future-dated (`FutureReportIgnored`), stale (`StaleReport`) or outside the feed's answer bounds (`AnswerOutOfMinMaxRange`).
 
-The first three skips (invalid data ID, feed not set, write freeze) come before the permission check, so anyone can cause them by calling the store directly. Their events carry the sender, so indexers can ignore those not sent by a known forwarder.
+The first three skips (invalid data ID, feed not set, write freeze) come before the permission check, so anyone can cause them by calling the store directly. Their events carry the sender, so indexers can ignore those not sent by a known forwarder. The events after the permission check (`FutureReportIgnored`, `StaleReport`, `AnswerOutOfMinMaxRange`, `Df1WriteSkipped` and `FeedUpdated`) don't carry it, as on EVM and Stellar. When several zones write the same feeds, an indexer that needs to know which zone's report became a round, or was skipped, takes the sender from the `on_report` instruction's second account, `forwarder_authority`, or from the forwarder's `ReportProcessed` event in the same transaction, whose `state` names the forwarder.
 
 What still fails the whole transaction:
 
