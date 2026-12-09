@@ -1657,7 +1657,10 @@ func UnmarshalInvalidDataIdIgnored(buf []byte) (*InvalidDataIdIgnored, error) {
 	return obj, nil
 }
 
-// A report was skipped because its workflow is not allowed to write the data ID.
+// A report was skipped because its workflow is not allowed to write the data ID. Any signer can
+// also cause this event by calling `on_report` directly, with a workflow owner and name of its
+// choosing; `sender` is the account that actually signed, so indexers can ignore events whose
+// sender isn't a known forwarder.
 type InvalidUpdatePermission struct {
 	// The store state account the event is about.
 	State solanago.PublicKey `json:"state"`
