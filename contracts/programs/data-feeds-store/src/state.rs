@@ -190,7 +190,8 @@ pub struct StoredReport {
     pub recorded_timestamp: u64,
     /// The slot (the chain's clock tick) in which the round was written.
     pub recorded_slot: u64,
-    /// Always zero. These bytes make the struct's size a multiple of its 16-byte alignment.
+    /// Always zero. These bytes keep the struct at 48 bytes on every target: `i128` is aligned to
+    /// 16 bytes on the host but to 8 bytes on SBF, so without them the size would differ.
     pub _padding0: [u8; 8],
 }
 

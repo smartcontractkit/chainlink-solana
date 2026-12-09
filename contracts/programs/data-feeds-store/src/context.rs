@@ -25,8 +25,8 @@ pub struct Initialize<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
 
-    /// CHECK: The new store's state account, at the PDA `["state", store ID]`, which the handler
-    /// creates. Anchor checks the address; the handler checks that no account exists there yet.
+    /// The new store's state account, at the PDA `["state", store ID]`, which the handler creates.
+    /// CHECK: Anchor checks the address; the handler checks that no account exists there yet.
     #[account(mut, seeds = [STATE_SEED, &store_id.to_le_bytes()], bump)]
     pub state: UncheckedAccount<'info>,
 
@@ -110,26 +110,29 @@ pub struct FeedAdminAccounts<'info> {
 #[event_cpi]
 #[derive(Accounts)]
 pub struct OnReport<'info> {
-    /// CHECK: The forwarder's state account. The forwarder always passes it first, and the store
-    /// does not read it.
+    /// The forwarder's state account, which the forwarder always passes first.
+    /// CHECK: The store does not read it.
     pub forwarder_state: UncheckedAccount<'info>,
 
     /// The sender of the reports. A report is only applied when this is the allowed sender of a
-    /// workflow permitted for its data ID. That sender is a forwarder's authority PDA, which the
-    /// forwarder only signs with after verifying a report, so supporting more forwarders (one per
-    /// zone, for example) only takes more workflow entries.
+    /// workflow permitted for its data ID. Nothing in the program checks that the sender is a
+    /// forwarder: the deployment process sets each allowed sender to a forwarder's authority PDA,
+    /// which the forwarder only signs with after verifying a report. Supporting more forwarders
+    /// (one per zone, for example) then only takes more workflow entries.
     pub forwarder_authority: Signer<'info>,
 
     /// The store state. The handler checks its version once and reuses it for every report.
     pub state: AccountLoader<'info, StoreState>,
 
-    /// CHECK: The DF1 program, needed when a report's feed links a DF1 feed. To leave it out, the
-    /// caller passes this program's ID instead, and DF1 writes are then skipped as `NotPassed`.
+    /// The DF1 program, needed when a report's feed links a DF1 feed. To leave it out, the caller
+    /// passes this program's ID instead, and DF1 writes are then skipped as `NotPassed`.
+    /// CHECK: Anchor checks its address against the store state's `df1_program`.
     #[account(address = state.load()?.df1_program @ StoreError::AccountMismatch)]
     pub df1_program: Option<UncheckedAccount<'info>>,
 
-    /// CHECK: The store's `df1_writer` PDA, needed when a report's feed links a DF1 feed. To leave
-    /// it out, the caller passes this program's ID instead, as for `df1_program`.
+    /// The store's `df1_writer` PDA, needed when a report's feed links a DF1 feed. To leave it out,
+    /// the caller passes this program's ID instead, as for `df1_program`.
+    /// CHECK: Anchor checks the PDA's seeds and bump.
     #[account(seeds = [DF1_WRITER_SEED, state.key().as_ref()], bump = state.load()?.df1_writer_bump)]
     pub df1_writer: Option<UncheckedAccount<'info>>,
 }
@@ -157,8 +160,8 @@ pub struct PermissionRead<'info> {
     #[account(constraint = state.load()?.version == STORE_STATE_VERSION @ StoreError::InvalidAccountVersion)]
     pub state: AccountLoader<'info, StoreState>,
 
-    /// CHECK: The data ID's feed PDA, which may not exist yet. The handler checks its address when
-    /// it doesn't exist, and its contents when it does.
+    /// The data ID's feed PDA, which may not exist yet.
+    /// CHECK: The handler checks its address when it doesn't exist, and its contents when it does.
     pub feed: UncheckedAccount<'info>,
 }
 
