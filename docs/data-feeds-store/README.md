@@ -17,7 +17,7 @@ A data ID is 16 bytes, laid out like `DataId.sol`: a compact feed ID (bytes 0–
 
 - **`StoreState`** (the PDA `["state", store ID]` that `initialize` creates: 3,240 bytes, a 3,232-byte struct after the discriminator): owner, feed admins, the default ring size, the forward window (`max_observation_forward_secs`, how far an observation timestamp may lead the clock), the DF1 program, and the default workflow list.
 - **Feed** (PDA `["feed", state, data_id_32]`): the account readers pass. Its 1,344-byte header holds the latest round, the description, the minimum read decimals, the read freeze, the feed's own workflow list, its answer bounds, its write freeze and its DF1 link. A ring of `max_stored_reports` rounds follows (48 bytes each, round `r` at slot `r % max_stored_reports`). Its layout is public: fields move only with a version bump, and reserved bytes are kept for later fields, including SVR's. Timestamps are u64 Unix seconds.
-- **Store authority** (PDA `["store_authority", state]`): holds tokens and SOL sent to the store, which the owner can recover. It signs nothing else.
+- **Store authority** (PDA `["store_authority", state]`): holds tokens and SOL sent to the store, which the owner can recover. It signs nothing else. Only funds held by this PDA can be recovered: SOL sent to the state account, and tokens in an account whose authority is the state PDA, stay locked until a program upgrade.
 - **DF1 writer** (PDA `["df1_writer", state]`): the writer the store signs DF1 `submit` calls with, set as each linked DF1 feed's writer.
 - **Link marker** (PDA `["df1_link", state, df1_feed]`): which data ID links a DF1 feed, so no two do.
 
@@ -90,7 +90,7 @@ Feed admins (MCMS on mainnet) change every per-feed setting. Each setter takes t
 - `set_df1_feeds`: the DF1 link and its own switch (see below);
 - `set_max_stored_reports`: the ring size. It only grows, and only before the ring has wrapped. Solana lets an account grow by at most 10 KiB per instruction, so one call adds at most 213 rounds; later calls can grow it further. Inside an MCMS timelock batch, the runtime applies that limit to the whole batch, so a batch should grow each feed once.
 
-Store-wide settings are the default workflow list (`set_default_feed_metadata`) and the forward window (`set_max_observation_forward_duration`). On EVM the default list can only be replaced; here it can also be emptied, leaving only feeds with their own workflow list writable, which revokes a compromised default workflow at once. The owner manages feed admins and ownership (two steps) and can recover tokens and SOL sent to the store.
+Store-wide settings are the default workflow list (`set_default_feed_metadata`) and the forward window (`set_max_observation_forward_duration`). On EVM the default list can only be replaced; here it can also be emptied, leaving only feeds with their own workflow list writable, which revokes a compromised default workflow at once. The owner manages feed admins and ownership (two steps) and can recover tokens and SOL sent to the store authority PDA, but not funds sent to the state account.
 
 ## DF1 feeds
 
