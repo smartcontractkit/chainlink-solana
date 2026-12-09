@@ -1,4 +1,7 @@
-use std::{cell::RefCell, mem::size_of};
+use std::{
+    cell::RefCell,
+    mem::{offset_of, size_of},
+};
 
 use anchor_lang::{
     prelude::*,
@@ -136,34 +139,64 @@ pub fn df1_link_address(state: &Pubkey, df1_feed: &Pubkey) -> (Pubkey, u8) {
     )
 }
 
-/// Copies a feed header out of a feed account's data. It checks the tag, the layout version, that
-/// the feed belongs to `state` and `data_id`, and that the account is long enough for its ring.
-/// Both the program and readers that decode accounts use it. It doesn't check the account's
-/// owner, so callers must check that this program owns the account.
+/// Returns `len` bytes of a feed account's data in place, starting at the given offset in the
+/// `Feed` header. It panics if `data` is too short, so the caller must first check that the data
+/// holds a whole header.
+fn feed_bytes(data: &[u8], header_offset: usize, len: usize) -> &[u8] {
+    let start = ANCHOR_DISCRIMINATOR + header_offset;
+    &data[start..start + len]
+}
+
+/// Reads a header field of type `T` from a feed account's data in place, given the field's offset
+/// in the `Feed` header. It copies only the field's own bytes, onto the stack, and uses no heap
+/// memory. It panics if `data` is too short for the field, so the caller must first check, for
+/// example with [`check_feed_data`], that the data holds a whole header.
+pub fn feed_field<T: bytemuck::AnyBitPattern>(data: &[u8], header_offset: usize) -> T {
+    let start = ANCHOR_DISCRIMINATOR + header_offset;
+    bytemuck::pod_read_unaligned(&data[start..start + size_of::<T>()])
+}
+
+/// Checks a feed account's data in place, without copying its header: the tag and that the data
+/// holds a whole header (`InvalidAccount`), the layout version (`InvalidAccountVersion`), and that
+/// the feed belongs to `state` and `data_id` and is long enough for its ring (`AccountMismatch`).
+/// It uses no heap memory. [`decode_feed_into`] and the client crate's decode reads both make
+/// their account checks through it, so the two read paths refuse the same accounts with the same
+/// errors. It doesn't check the account's owner, so callers must check that this program owns the
+/// account.
+pub fn check_feed_data(data: &[u8], state: &Pubkey, data_id: &[u8; 16]) -> Result<()> {
+    require!(
+        data.len() >= ANCHOR_DISCRIMINATOR + size_of::<Feed>()
+            && &data[..ANCHOR_DISCRIMINATOR] == Feed::DISCRIMINATOR,
+        StoreError::InvalidAccount
+    );
+    require_eq!(
+        feed_field::<u8>(data, offset_of!(Feed, version)),
+        FEED_ACCOUNT_VERSION,
+        StoreError::InvalidAccountVersion
+    );
+    // `state` and `data_id` are compared where they lie in the account data, without copying them.
+    require!(
+        feed_bytes(data, offset_of!(Feed, state), 32) == state.as_ref()
+            && feed_bytes(data, offset_of!(Feed, data_id), 32) == data_id::to_seed(data_id)
+            && data.len()
+                >= feed_account_len(feed_field(data, offset_of!(Feed, max_stored_reports))),
+        StoreError::AccountMismatch
+    );
+    Ok(())
+}
+
+/// Copies a feed header out of a feed account's data, after making every check of
+/// [`check_feed_data`]. It doesn't check the account's owner, so callers must check that this
+/// program owns the account.
 pub fn decode_feed_into(
     data: &[u8],
     state: &Pubkey,
     data_id: &[u8; 16],
     feed: &mut Feed,
 ) -> Result<()> {
-    require!(
-        data.len() >= ANCHOR_DISCRIMINATOR + size_of::<Feed>()
-            && &data[..ANCHOR_DISCRIMINATOR] == Feed::DISCRIMINATOR,
-        StoreError::InvalidAccount
-    );
+    check_feed_data(data, state, data_id)?;
     bytemuck::bytes_of_mut(feed)
         .copy_from_slice(&data[ANCHOR_DISCRIMINATOR..ANCHOR_DISCRIMINATOR + size_of::<Feed>()]);
-    require_eq!(
-        feed.version,
-        FEED_ACCOUNT_VERSION,
-        StoreError::InvalidAccountVersion
-    );
-    require!(
-        feed.state == *state
-            && feed.data_id == data_id::to_seed(data_id)
-            && data.len() >= feed_account_len(feed.max_stored_reports),
-        StoreError::AccountMismatch
-    );
     Ok(())
 }
 
