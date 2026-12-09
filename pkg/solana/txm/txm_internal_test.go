@@ -2038,5 +2038,5 @@ func TestTxm_RebroadcastExpiredTxs_SkipsWhenSignatureOnChain(t *testing.T) {
 	got, err := txs.GetPendingTx(id)
 	require.NoError(t, err)
 	require.Equal(t, []solana.Signature{sig}, got.signatures, "original signature stays tracked")
-	require.Equal(t, utils.Broadcasted, got.state)
+	require.Equal(t, txmutils.Broadcasted, got.state)
 }
