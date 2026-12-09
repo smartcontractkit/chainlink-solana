@@ -96,7 +96,7 @@ Store-wide settings are the default workflow list (`set_default_feed_metadata`) 
 
 Existing customers read DF1 prices from the DF1 store program's `Transmissions` accounts, so the store keeps those accounts written instead of moving customers.
 
-**Linking.** `set_df1_feeds` links a data ID to a DF1 feed. It refuses an account that isn't a DF1 feed `submit` can write, and a DF1 feed another data ID already links (`Df1FeedAlreadyLinked`). Creating, changing or enabling a link checks the DF1 feed's layout; disabling an existing link does not, so an admin can still disable it if DF1's layout becomes unsupported. Each linked DF1 feed has a link marker holding the data ID that links it: created on its first link, with the feed admin paying, and cleared on unlink. Reports never pass the link marker. Remaining accounts are the feeds, then for each data ID in order:
+**Linking.** `set_df1_feeds` links a data ID to a DF1 feed. It refuses an account that isn't a DF1 feed `submit` can write, and a DF1 feed another data ID already links (`Df1FeedAlreadyLinked`). Creating, changing or enabling a link checks the DF1 feed's layout and that it has at most 18 decimals, so that rescaling an answer to it only divides (`InvalidDf1Feed`); disabling an existing link does not, so an admin can still disable it if DF1's layout becomes unsupported. Each linked DF1 feed has a link marker holding the data ID that links it: created on its first link, with the feed admin paying, and cleared on unlink. Reports never pass the link marker. Remaining accounts are the feeds, then for each data ID in order:
 
 - the link marker of its current DF1 feed, if the link changes away from it;
 - the new DF1 feed and its link marker, if one is linked.
