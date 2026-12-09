@@ -496,7 +496,8 @@ func TestTxm(t *testing.T) {
 				mc.On("SendTx", mock.Anything, tx).Panic("SendTx should not be called anymore").Maybe()
 			})
 
-			// tx passes sim, gets processed, regresses to not found, gets rebroadcasted by re-org logic and stuck on processed. Eventually cleaned up by timeout.
+			// tx passes sim, gets processed, regresses to not found, the original tx is resent by re-org logic (no new blockhash, no rebuild)
+			// and gets stuck on processed. Eventually cleaned up by timeout.
 			t.Run("reorged_tx_stucked_on_processed_is_eventually_cleaned_up", func(t *testing.T) {
 				tx, signed := getTx(t, 8, mkey)
 				sig := randomSignature(t)
@@ -507,12 +508,6 @@ func TestTxm(t *testing.T) {
 				mc.On("SimulateTx", mock.Anything, signed(0, true, computeUnitLimitDefault), mock.Anything).Run(func(mock.Arguments) {
 					wg.Done()
 				}).Return(&rpc.SimulateTransactionResult{}, nil).Once()
-
-				mc.On("LatestBlockhash", mock.Anything).Return(&rpc.GetLatestBlockhashResult{
-					Value: &rpc.LatestBlockhashResult{
-						LastValidBlockHeight: uint64(2000),
-					},
-				}, nil).Once()
 
 				// handle signature status calls (initial stays processed => nil, others don't exist)
 				count := 0
