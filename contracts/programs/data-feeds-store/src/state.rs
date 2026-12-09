@@ -241,9 +241,11 @@ const_assert_eq!(size_of::<Df1Link>(), 40);
 // filter on both the `Feed` discriminator (account bytes 0 to 8) and `state` (account bytes 72 to
 // 104). Filtering on `state` alone could also return other accounts the program owns that happen to
 // hold the same bytes at that offset.
+const_assert_eq!(std::mem::offset_of!(Feed, version), 0);
 const_assert_eq!(std::mem::offset_of!(Feed, frozen), 1);
 const_assert_eq!(std::mem::offset_of!(Feed, min_decimals), 2);
 const_assert_eq!(std::mem::offset_of!(Feed, latest_observations_timestamp), 8);
+const_assert_eq!(std::mem::offset_of!(Feed, latest_recorded_timestamp), 16);
 const_assert_eq!(std::mem::offset_of!(Feed, data_id), 32);
 const_assert_eq!(std::mem::offset_of!(Feed, state), 64);
 const_assert_eq!(std::mem::offset_of!(Feed, round_id), 96);

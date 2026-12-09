@@ -225,7 +225,7 @@ Many of the program's checks and patterns, which a Solidity reader may not expec
 
 There are four layers, from fastest to most realistic. Commands run from `contracts/`.
 
-- **Rust unit tests** sit at the bottom of the files they test, in a `mod tests` block (`logic.rs`, `df1.rs`, `data_id.rs`, `event.rs`, and the client crate). There are 33 across the program and client crate. They check the pure pieces: the ring, ordering and bounds, scaling, DF1 layout, answer and timestamp checks, and that events encode the way indexers expect. Run with `cargo test`.
+- **Rust unit tests** sit at the bottom of the files they test, in a `mod tests` block (`logic.rs`, `df1.rs`, `data_id.rs`, `event.rs`, and the client crate). There are 34 across the program and client crate. They check the pure pieces: the ring, ordering and bounds, scaling, DF1 layout, answer and timestamp checks, and that events encode the way indexers expect. Run with `cargo test`.
 - **Property tests**, in `mod properties` inside `logic.rs` and `df1.rs`, generate thousands of random cases and compare the code with a simple model:
 
   - the ring serves exactly the last rounds, and growing before a wrap loses none;

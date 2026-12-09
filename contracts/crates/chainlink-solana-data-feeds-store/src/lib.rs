@@ -21,10 +21,13 @@
 //!   to the store state and data ID you pass. Valid feeds can only be created at their canonical
 //!   PDA, so existing-feed reads rely on that creation invariant rather than recomputing the
 //!   address. A correctly derived but uninitialized feed returns `NoDataPresent`; a wrong empty
-//!   address returns `AccountMismatch`. Decoding reads only the header fields it needs, in place,
-//!   and uses no heap memory, except for the string [`read_description`] returns. A program can
-//!   therefore decode any number of feeds in one instruction, even though a Solana program's
-//!   default heap is 32 KiB and is never freed within an instruction.
+//!   address returns `AccountMismatch`. Decoding reads only the header fields it needs, in place.
+//!   A read that succeeds uses no heap memory, except for the string [`read_description`]
+//!   returns, so a program can decode any number of feeds in one instruction, even though a Solana
+//!   program's default heap is 32 KiB and is never freed within an instruction. A refused read
+//!   does use heap: Anchor allocates each error it returns. A program that expects many refusals
+//!   in one instruction, for example when it asks for many rounds that may have left the ring,
+//!   must limit how many reads it makes.
 //! - Calling runs the store's own read instruction, which makes the same account checks. Before
 //!   the call, the crate checks that the program is the store program and that the store state is
 //!   the one you pinned (`expected_state`). After the call, it accepts the answer only if the
@@ -76,10 +79,11 @@ pub use data_feeds_store::ID as DATA_FEEDS_STORE_ID;
 /// The header fields that the decode reads use, read from a feed account's data.
 ///
 /// The reads take only these fields instead of copying the whole 1,344-byte header. A copy would
-/// have to go to the heap, because the header is too large for a Solana program's stack frame,
-/// and the default heap of a Solana program is 32 KiB and never frees memory within an
-/// instruction. A program that read many feeds in one instruction would then run out of heap.
-/// Reading fields in place lets a program make any number of direct reads in one instruction.
+/// go to the heap, because the header is too large to keep safely in a Solana program's 4 KiB
+/// stack frame, and the default heap of a Solana program is 32 KiB and never frees memory within
+/// an instruction. A program that read many feeds in one instruction would then run out of heap.
+/// Reading fields in place lets a program make any number of successful direct reads in one
+/// instruction.
 struct FeedFields {
     frozen: u8,
     min_decimals: u8,
@@ -94,7 +98,8 @@ struct FeedFields {
 /// and returns the header fields the reads use, together with the borrowed account data. After
 /// checking the owner (`InvalidAccount`), it makes the program's own account checks through
 /// `check_feed_data`, the same function the program's `decode_feed_into` uses, so both read paths
-/// refuse the same accounts with the same errors. It reads the header in place and uses no heap.
+/// refuse the same accounts with the same errors. It reads the header in place and uses no heap
+/// unless it refuses the account.
 fn decode<'a>(
     feed: &'a AccountInfo,
     store_state: &Pubkey,
@@ -122,8 +127,9 @@ fn decode<'a>(
     Ok((fields, data))
 }
 
-/// Returns the latest round of a data ID at `decimals`, decoded from its feed account. It uses no
-/// heap memory, so a program can make any number of these reads in one instruction.
+/// Returns the latest round of a data ID at `decimals`, decoded from its feed account. When it
+/// succeeds it uses no heap memory, so a program can make any number of these reads in one
+/// instruction; a refusal allocates its error.
 pub fn read_latest_round(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -144,8 +150,10 @@ pub fn read_latest_round(
     round_from_fields(header.min_decimals, header.frozen, round, decimals)
 }
 
-/// Returns a stored round of a data ID at `decimals`, decoded from its feed account. It uses no
-/// heap memory, so a program can make any number of these reads in one instruction.
+/// Returns a stored round of a data ID at `decimals`, decoded from its feed account. When it
+/// succeeds it uses no heap memory, so a program can make any number of these reads in one
+/// instruction; a refusal, such as `NoDataPresent` for a round that has left the ring, allocates
+/// its error.
 pub fn read_round(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -169,7 +177,8 @@ pub fn read_round(
 
 /// Returns the decimals the store keeps answers in, which is 18 and also the most a read can ask
 /// for, after checking that `feed` is the data ID's feed account of `store_state`. It fails with
-/// `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one. It uses no heap memory.
+/// `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one. When it succeeds it uses no
+/// heap memory; a refusal allocates its error.
 pub fn read_decimals(feed: &AccountInfo, store_state: &Pubkey, data_id: [u8; 16]) -> Result<u8> {
     let (header, _) = decode(feed, store_state, &data_id)?;
     require!(header.frozen == 0, StoreError::FeedFrozen);
@@ -178,7 +187,8 @@ pub fn read_decimals(feed: &AccountInfo, store_state: &Pubkey, data_id: [u8; 16]
 
 /// Returns the description of a data ID's feed, decoded from its feed account, or an empty string
 /// when none is set. It fails with `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen
-/// one. The returned `String` is the only heap memory it uses, at most 64 bytes.
+/// one. When it succeeds, the returned `String`, at most 64 bytes, is the only heap memory it
+/// uses; a refusal allocates its error.
 pub fn read_description(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -193,7 +203,8 @@ pub fn read_description(
 }
 
 /// Returns the fewest decimals a read of a data ID may ask for. It fails with `NoDataPresent` for
-/// an unset feed but does not check the read freeze. It uses no heap memory.
+/// an unset feed but does not check the read freeze. When it succeeds it uses no heap memory; a
+/// refusal allocates its error.
 pub fn read_min_decimals(
     feed: &AccountInfo,
     store_state: &Pubkey,
@@ -410,6 +421,10 @@ mod tests {
         ALLOCATIONS.with(|count| count.replace(None).unwrap())
     }
 
+    /// How many heap allocations one refused decode read makes: Anchor boxes the error and
+    /// allocates its name and message.
+    const ERROR_ALLOCATIONS: usize = 3;
+
     #[test]
     fn decode_reads_use_no_heap() {
         // A Solana program's default heap is 32 KiB and never frees memory within an
@@ -456,6 +471,14 @@ mod tests {
                     read_description(info, &state, id).unwrap();
                 }),
                 1
+            );
+            // A refused read allocates its error: Anchor boxes each error together with its name
+            // and message. The count is fixed, so a program can bound the heap that refusals use.
+            assert_eq!(
+                allocations(|| {
+                    read_round(info, &state, id, 99, 8).unwrap_err();
+                }),
+                ERROR_ALLOCATIONS
             );
         });
     }
@@ -787,6 +810,14 @@ mod tests {
         data.truncate(feed_account_len(MAX) - 1);
         let short = read(&mut data, &DATA_FEEDS_STORE_ID);
         assert_eq!(short.unwrap_err(), err(StoreError::AccountMismatch));
+
+        // The account carries the feed tag but is too short for a whole header. The length check
+        // must refuse it before any header field is read, so the read returns an error instead of
+        // panicking on an out-of-bounds field.
+        let mut data = feed_account(&state, &id, 3, false);
+        data.truncate(ANCHOR_DISCRIMINATOR + 100);
+        let truncated = read(&mut data, &DATA_FEEDS_STORE_ID);
+        assert_eq!(truncated.unwrap_err(), err(StoreError::InvalidAccount));
     }
 
     #[test]

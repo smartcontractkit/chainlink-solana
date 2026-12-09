@@ -35,8 +35,8 @@ impl From<ScaleError> for StoreError {
 /// Turns a stored round into a read result at `decimals`. The checks run in this order:
 /// decimals outside the feed's minimum to 18 (`InvalidDecimals`), a frozen feed (`FeedFrozen`), a
 /// missing round (`NoDataPresent`), then a non-zero answer that would read as zero
-/// (`RoundsToZero`). The client crate's decode path calls this too, so both read paths refuse the
-/// same things.
+/// (`RoundsToZero`). It calls [`round_from_fields`], which the client crate's decode path calls
+/// directly, so both read paths refuse the same things.
 pub fn to_round(feed: &Feed, round: Option<StoredRound>, decimals: u8) -> Result<Round> {
     round_from_fields(feed.min_decimals, feed.frozen, round, decimals)
 }
