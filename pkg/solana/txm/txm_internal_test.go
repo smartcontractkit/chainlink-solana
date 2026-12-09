@@ -1578,8 +1578,9 @@ func TestTxm_ExpirationRebroadcast(t *testing.T) {
 		count := 0
 		statuses[sig1] = func() *rpc.SignatureStatusesResult {
 			defer func() { count++ }()
-			// Transaction remains unconfirmed
-			if count == 1 {
+			// Transaction remains unconfirmed.
+			// Calls: 0 = confirm poll, 1 = signature check before the expired tx is rebuilt, 2 = next confirm poll (after the rebroadcast)
+			if count == 2 {
 				wg.Done()
 			}
 			return nil
@@ -1610,11 +1611,6 @@ func TestTxm_OnReorg(t *testing.T) {
 	t.Parallel()
 	estimator := "fixed"
 	id := "mocknet-" + estimator + "-" + uuid.NewString()
-	cfg := config.NewDefault()
-	cfg.Chain.FeeEstimatorMode = &estimator
-	cfg.Chain.TxConfirmTimeout = relayconfig.MustNewDuration(5 * time.Second)
-	// Enable retention to keep transactions after finality and be able to check their statuses.
-	cfg.Chain.TxRetentionTimeout = relayconfig.MustNewDuration(10 * time.Second)
 	lggr := logger.Test(t)
 	ctx := t.Context()
 
@@ -1626,6 +1622,12 @@ func TestTxm_OnReorg(t *testing.T) {
 		sendTxFunc func() (solana.Signature, error),
 		statuses map[solana.Signature]func() *rpc.SignatureStatusesResult,
 	) (*Txm, *mocks.ReaderWriter, *keyMocks.SimpleKeystore) {
+		// each Txm gets its own cfg: a previous subtest's Txm is still running (cleanup is registered on the parent t)
+		cfg := config.NewDefault()
+		cfg.Chain.FeeEstimatorMode = &estimator
+		cfg.Chain.TxConfirmTimeout = relayconfig.MustNewDuration(5 * time.Second)
+		// Enable retention to keep transactions after finality and be able to check their statuses.
+		cfg.Chain.TxRetentionTimeout = relayconfig.MustNewDuration(10 * time.Second)
 		cfg.Chain.TxExpirationRebroadcast = &txExpirationRebroadcast
 
 		mc := mocks.NewReaderWriter(t)
@@ -1683,78 +1685,53 @@ func TestTxm_OnReorg(t *testing.T) {
 
 	tests := []scenario{
 		{
-			name:           "confirmed => re-org => new tx finalizes",
+			name:           "confirmed => re-org => original tx lands again and finalizes",
 			initialSigFrom: rpc.ConfirmationStatusConfirmed,
 		},
 		{
-			name:           "processed => re-org => new tx finalizes",
+			name:           "processed => re-org => original tx lands again and finalizes",
 			initialSigFrom: rpc.ConfirmationStatusProcessed,
 		},
 	}
 
 	for _, sc := range tests {
 		t.Run(sc.name, func(t *testing.T) {
-			// mock latest blockhash. Re-orged tx needs to be broadcasted with a new blockhash
-			latestBlockhashFunc := func() (*rpc.GetLatestBlockhashResult, error) {
-				return &rpc.GetLatestBlockhashResult{
-					Value: &rpc.LatestBlockhashResult{
-						Blockhash:            solana.HashFromBytes(GetRandomPubKey(t).Bytes()),
-						LastValidBlockHeight: 2001,
-					},
-				}, nil
-			}
-
+			// The re-orged tx must NOT be rebuilt: no new blockhash is requested (an unexpected LatestBlockhash call
+			// fails the test via the unregistered mock) and the only signature ever produced is the original one.
 			initialSig := randomSignature(t)
-			var initialTxCtxStopped bool
-
-			retrySig := randomSignature(t)
+			var sendCount atomic.Int32
 			sendTxFunc := func() (solana.Signature, error) {
-				// We will return the initialSig until the re-org happens
-				// After that, we'll return the retrySig as the prior tx is replaced and context cancelled
-				if !initialTxCtxStopped {
-					return initialSig, nil
-				}
-				return retrySig, nil
+				sendCount.Add(1)
+				return initialSig, nil
 			}
 
-			// Mock the on-chain status of the initial tx
-			var initialStatusCallCount int
+			// Mock the on-chain status of the original tx: sc.initialSigFrom => re-org (not found) => lands again => finalized
+			var statusCallCount int
 			var wg sync.WaitGroup
 			wg.Add(1)
 			statuses := map[solana.Signature]func() *rpc.SignatureStatusesResult{
 				initialSig: func() *rpc.SignatureStatusesResult {
-					defer func() { initialStatusCallCount++ }()
-					if initialStatusCallCount < 2 {
+					defer func() { statusCallCount++ }()
+					switch statusCallCount {
+					case 0, 1:
 						// keep returning sc.initialSigFrom (e.g. Confirmed or Processed)
-						return &rpc.SignatureStatusesResult{
-							ConfirmationStatus: sc.initialSigFrom,
+						return &rpc.SignatureStatusesResult{ConfirmationStatus: sc.initialSigFrom}
+					case 2:
+						// simulate re-org => NotFound
+						return nil
+					case 3, 4:
+						// the original tx lands after the re-org
+						return &rpc.SignatureStatusesResult{ConfirmationStatus: rpc.ConfirmationStatusConfirmed}
+					default:
+						if statusCallCount == 5 {
+							wg.Done()
 						}
+						return &rpc.SignatureStatusesResult{ConfirmationStatus: rpc.ConfirmationStatusFinalized}
 					}
-
-					// simulate re-org => NotFound
-					initialTxCtxStopped = true
-					wg.Done()
-					return nil
 				},
 			}
 
-			// Mock the on-chain status of the re-orged tx. It will eventually finalize
-			var retryStatusCallCount int
-			wg.Add(1)
-			statuses[retrySig] = func() *rpc.SignatureStatusesResult {
-				defer func() { retryStatusCallCount++ }()
-				switch retryStatusCallCount {
-				case 0:
-					return &rpc.SignatureStatusesResult{ConfirmationStatus: rpc.ConfirmationStatusProcessed}
-				case 1, 2:
-					return &rpc.SignatureStatusesResult{ConfirmationStatus: rpc.ConfirmationStatusConfirmed}
-				default:
-					wg.Done()
-					return &rpc.SignatureStatusesResult{ConfirmationStatus: rpc.ConfirmationStatusFinalized}
-				}
-			}
-
-			txm, _, mkey := setupTxmTest(false, latestBlockhashFunc, nil, sendTxFunc, statuses)
+			txm, _, mkey := setupTxmTest(false, nil, nil, sendTxFunc, statuses)
 
 			// Enqueue our transaction to the Txm
 			tx, _ := getTx(t, 0, mkey)
@@ -1762,7 +1739,7 @@ func TestTxm_OnReorg(t *testing.T) {
 			lastValidBlockHeight := uint64(100)
 			require.NoError(t, txm.Enqueue(ctx, t.Name(), tx, &txID, lastValidBlockHeight))
 
-			// Wait for the states to move from initial => re-org => new => finalized
+			// Wait for the states to move from initial => re-org => same signature lands => finalized
 			// Wait txm get the final states or timeouts of the transactions.
 			wg.Wait()
 			waitFor(t, txm.cfg.TxConfirmTimeout(), txm, prom, empty)
@@ -1771,7 +1748,7 @@ func TestTxm_OnReorg(t *testing.T) {
 			if sc.initialSigFrom == rpc.ConfirmationStatusConfirmed {
 				prom.confirmed++ // in case initial tx was confirmed
 			}
-			// re-orged tx should always be confirmed and finalized
+			// the original tx lands again after the re-org: confirmed and finalized
 			prom.confirmed++
 			prom.finalized++
 			prom.assertEqual(t)
@@ -1780,6 +1757,7 @@ func TestTxm_OnReorg(t *testing.T) {
 			status, err := txm.GetTransactionStatus(ctx, txID)
 			require.NoError(t, err)
 			require.Equal(t, types.Finalized, status)
+			require.Positive(t, sendCount.Load())
 		})
 	}
 }
