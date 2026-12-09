@@ -229,7 +229,7 @@ When `set_max_stored_reports` runs inside another program's instruction, such as
 
 `Round` is `{ round_id: u64, answer: i128, observations_timestamp: u64, recorded_timestamp: u64 }`, with both timestamps in Unix seconds.
 
-The client crate's decode functions (`read_latest_round`, `read_round`, `read_decimals`, `read_description`, `read_min_decimals`) check the PDA for an uninitialized account, returning `NoDataPresent` for the canonical missing feed and `AccountMismatch` for a wrong empty address. For an existing feed they check the store-program owner (`InvalidAccount`), then run the same `decode_feed_into` (discriminator, version, the store state the caller trusts, data ID, ring length) as the program. Valid feeds can only be created at their canonical PDA, so existing-feed reads rely on that creation invariant rather than recomputing the address. Round reads then run `to_round`, so they fail the same way. Its call functions (`latest_round`, `get_round`, `decimals`, `description`, `get_min_decimals`) check the program ID (`InvalidProgramId`) and that the store state passed is the one the caller trusts (`expected_state`, else `AccountMismatch`), and accept return data only from the store program.
+The client crate's decode functions (`read_latest_round`, `read_round`, `read_decimals`, `read_description`, `read_min_decimals`) check the PDA for an uninitialized account, returning `NoDataPresent` for the canonical missing feed and `AccountMismatch` for a wrong empty address. For an existing feed they check the store-program owner (`InvalidAccount`), then run the same account checks as the program through `check_feed_data`, which the program's `decode_feed_into` also calls (discriminator and header length, version, the store state the caller trusts, data ID, ring length). They read only the header fields they need, in place: a successful read uses no heap, and a refused read allocates only its error. Valid feeds can only be created at their canonical PDA, so existing-feed reads rely on that creation invariant rather than recomputing the address. Round reads then run `round_from_fields`, which the program's `to_round` also calls, so they fail the same way. Its call functions (`latest_round`, `get_round`, `decimals`, `description`, `get_min_decimals`) check the program ID (`InvalidProgramId`) and that the store state passed is the one the caller trusts (`expected_state`, else `AccountMismatch`), and accept return data only from the store program.
 
 ## 4. on_report in detail
 
@@ -453,7 +453,7 @@ On Solana the caller supplies every account, so the program must not trust an ac
 
 ### Reads
 
-- **A frozen feed read through the client crate.** The concern is that decoding the account directly bypasses the read freeze that the store's read instructions enforce. The crate uses the program's own `to_round`, so it refuses a frozen feed and checks decimals in the same order as the program (crate test `refuses_frozen_feeds`). A reader that decodes without the crate has to make these checks itself.
+- **A frozen feed read through the client crate.** The concern is that decoding the account directly bypasses the read freeze that the store's read instructions enforce. The crate uses the program's own `round_from_fields`, which `to_round` also calls, so it refuses a frozen feed and checks decimals in the same order as the program (crate test `refuses_frozen_feeds`). A reader that decodes without the crate has to make these checks itself.
 
 ### Callers
 

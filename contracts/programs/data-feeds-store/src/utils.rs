@@ -139,10 +139,18 @@ pub fn df1_link_address(state: &Pubkey, df1_feed: &Pubkey) -> (Pubkey, u8) {
     )
 }
 
+/// Returns `len` bytes of a feed account's data in place, starting at the given offset in the
+/// `Feed` header. It panics if `data` is too short, so the caller must first check that the data
+/// holds a whole header.
+fn feed_bytes(data: &[u8], header_offset: usize, len: usize) -> &[u8] {
+    let start = ANCHOR_DISCRIMINATOR + header_offset;
+    &data[start..start + len]
+}
+
 /// Reads a header field of type `T` from a feed account's data in place, given the field's offset
 /// in the `Feed` header. It copies only the field's own bytes, onto the stack, and uses no heap
-/// memory. The caller must first check, for example with [`check_feed_data`], that the data holds
-/// a whole header.
+/// memory. It panics if `data` is too short for the field, so the caller must first check, for
+/// example with [`check_feed_data`], that the data holds a whole header.
 pub fn feed_field<T: bytemuck::AnyBitPattern>(data: &[u8], header_offset: usize) -> T {
     let start = ANCHOR_DISCRIMINATOR + header_offset;
     bytemuck::pod_read_unaligned(&data[start..start + size_of::<T>()])
@@ -166,9 +174,10 @@ pub fn check_feed_data(data: &[u8], state: &Pubkey, data_id: &[u8; 16]) -> Resul
         FEED_ACCOUNT_VERSION,
         StoreError::InvalidAccountVersion
     );
+    // `state` and `data_id` are compared where they lie in the account data, without copying them.
     require!(
-        feed_field::<Pubkey>(data, offset_of!(Feed, state)) == *state
-            && feed_field::<[u8; 32]>(data, offset_of!(Feed, data_id)) == data_id::to_seed(data_id)
+        feed_bytes(data, offset_of!(Feed, state), 32) == state.as_ref()
+            && feed_bytes(data, offset_of!(Feed, data_id), 32) == data_id::to_seed(data_id)
             && data.len()
                 >= feed_account_len(feed_field(data, offset_of!(Feed, max_stored_reports))),
         StoreError::AccountMismatch
