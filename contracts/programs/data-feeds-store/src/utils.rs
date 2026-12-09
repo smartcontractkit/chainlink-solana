@@ -18,9 +18,7 @@ use crate::{
     data_id,
     error::StoreError,
     logic::Ring,
-    state::{
-        feed_account_len, AccountList, Feed, StoredReport, WorkflowMetadata, FEED_RING_OFFSET,
-    },
+    state::{feed_account_len, Feed, StoredReport, WorkflowMetadata, FEED_RING_OFFSET},
 };
 
 /// Creates an account of `space` bytes at a PDA of this program, with `payer` paying the rent. If
@@ -320,15 +318,6 @@ impl<'info> EventEmitter<'info> {
         )
         .map_err(Into::into)
     }
-}
-
-/// Fails with `Unauthorized` unless the signer is one of the store's feed admins.
-pub fn verify_feed_admin(admin: &Signer, admins: &AccountList) -> Result<()> {
-    require!(
-        admins.binary_search(admin.key).is_ok(),
-        StoreError::Unauthorized
-    );
-    Ok(())
 }
 
 /// Fails with `InvalidDataId` for a data ID the store doesn't serve: one that is zero or has an
