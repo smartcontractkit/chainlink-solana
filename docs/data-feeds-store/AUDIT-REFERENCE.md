@@ -145,7 +145,7 @@ Both use `FeedAdminState` (`feed_admin` signer, writable `state`). Its account c
 
 ### Feed admin, per feed
 
-All use `FeedAdminAccounts`: `feed_admin` (writable signer, pays rent), `state` (read-only), `system_program`. Its account constraints check the state's layout version (`InvalidAccountVersion`), then that the signer is in `feed_admins` (`Unauthorized`), before any handler runs, so a caller who isn't a feed admin gets `Unauthorized` whatever its arguments. The data IDs are an argument; their feeds are the remaining accounts in the same order (for `set_df1_feeds`, the first N remaining accounts). Each handler then checks its own arguments and calls the shared `update_feeds`:
+All use `FeedAdminAccounts`: `feed_admin` (writable signer, pays rent), `state` (read-only), `system_program`. Its account constraints check the state's layout version (`InvalidAccountVersion`), then that the signer is in `feed_admins` (`Unauthorized`), before any handler runs, so a caller who isn't a feed admin gets `Unauthorized` before any of the handler's own argument checks. Only failures Anchor detects earlier come first: instruction data that doesn't decode (`InstructionDidNotDeserialize`) and failed account checks such as a missing signature or `InvalidAccountVersion`. The data IDs are an argument; their feeds are the remaining accounts in the same order (for `set_df1_feeds`, the first N remaining accounts). Each handler then checks its own arguments and calls the shared `update_feeds`:
 
 1. Load the state and require as many feeds as data IDs (`ArrayLengthMismatch`).
 2. If any feed account is uninitialized, emit one `FeedsCreated` first, listing each such data ID once, so indexers see a feed created before its settings.
