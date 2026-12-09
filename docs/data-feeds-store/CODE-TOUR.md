@@ -31,7 +31,7 @@ Most of the lines aren't program logic:
 That leaves about **2,200 lines of program logic**, and a good share of that is declarations rather than behaviour:
 
 - **Declarations (about 750 lines):** the account lists Anchor checks for each instruction (`context.rs`), the error and event types (`error.rs`, `event.rs`), the account layouts (`state.rs`) and the thin entry points (`lib.rs`).
-- **Feed admin setters (about 500 lines, `instructions/feeds.rs`):** eleven setters that share one helper, plus the DF1 linking.
+- **Feed admin setters (about 500 lines, `instructions/feeds.rs`):** ten instructions, nine setters and `set_df1_feeds`, all built on one shared helper.
 - **Shared helpers (about 350 lines, `utils.rs`):** creating accounts, loading and saving feeds, reading the ring, emitting events, permission checks.
 - **The report path itself (about 500 lines):** `instructions/on_report.rs`, the ring and scaling in `logic.rs`, and the DF1 checks in `df1.rs`. This is the part that matters most, and it is small.
 - **The rest:** owner actions (`instructions/admin.rs`) and reads (`instructions/reads.rs`).
@@ -127,7 +127,7 @@ That's a ring of 4 after 8 rounds: round `r` is in slot `r mod 4`.
 - **The layout is public.** Readers may decode the account themselves, so fields never move without a version bump, and spare bytes are reserved for later fields. Store states, link markers and feeds all use version 1. This is the initial public layout; development-era accounts are abandoned and recreated rather than migrated.
 - **It's created by a feed admin, who pays its rent:** about 0.01 SOL plus about 0.00033 SOL per round kept, so about 0.07 SOL for the largest default ring of 185 rounds.
 
-**`Df1Link`: a small marker, one per linked DF1 feed.** It records which data ID links that DF1 feed, so no two data IDs can link the same one.
+**`Df1Link`: a small marker, one per linked DF1 feed.** It records which data ID links that DF1 feed, so no two data IDs in one store can link the same one. Its address includes the store state, so another store's data ID could link it too.
 
 **The PDAs, and what each one signs for.** The program signs for these addresses itself:
 
@@ -162,7 +162,7 @@ Two setters do more than change a field:
 - **`set_max_stored_reports` grows a feed's ring.** It only grows, and only before the ring has wrapped. For example, in a ring of 4, round 5 overwrites slot 1 (5 mod 4). If the ring then grew to 8, a read of round 5 would look in slot 5 and not find it. Before a wrap, every round sits in the slot equal to its round ID, so growing is safe.
   Solana lets an account grow by at most 10 KiB per instruction, counted from its size when the instruction started, so one call adds at most 213 rounds. The feed admin tops up the rent, then the account is resized.
 
-The owner-only actions are in `instructions/admin.rs`: creating a store (`initialize`, upgrade authority only), the two-step ownership transfer, adding and removing feed admins, the store-wide default workflow list (on EVM it can only be replaced; here it can also be emptied) and the forward window, and recovering tokens or SOL sent to the store by mistake.
+The owner-only actions are in `instructions/admin.rs`: creating a store (`initialize`, upgrade authority only), the two-step ownership transfer, adding and removing feed admins, and recovering tokens or SOL sent to the store by mistake. The same file holds the two store-wide settings a feed admin changes: the default workflow list (on EVM it can only be replaced; here it can also be emptied) and the forward window.
 
 ## 7. Reads and the client crate
 
@@ -187,7 +187,7 @@ Answers are stored with 18 decimals and scaled down by dividing, which truncates
 
 The result comes back as Solana _return data_, a small buffer a called program leaves for its caller (the equivalent of a Solidity return value).
 
-**Decode the feed account directly.** Because a feed account's layout is public, a customer's program can read it in place with no call at all, which is cheaper. The client crate (`contracts/crates/chainlink-solana-data-feeds-store`) does this in `read_latest_round` and `read_round`, and in `read_decimals`, `read_description` and `read_min_decimals` for the other reads. For an uninitialized account it checks the feed PDA, returning `NoDataPresent` for the canonical missing feed and `AccountMismatch` for a wrong empty address. For an existing feed it checks that:
+**Decode the feed account directly.** Because a feed account's layout is public, a customer's program can read it in place with no call at all, which is cheaper. The client crate (`contracts/crates/chainlink-solana-data-feeds-store`) does this in `read_latest_round` and `read_round`, and in `read_decimals`, `read_description` and `read_min_decimals` for the other reads. For an uninitialized account it checks the feed PDA, returning `NoDataPresent` for the canonical missing feed (or `InvalidDecimals` first, for a round read at decimals other than 18) and `AccountMismatch` for a wrong empty address. For an existing feed it checks that:
 
 - the account is owned by the store program;
 - it has the feed type tag and version;

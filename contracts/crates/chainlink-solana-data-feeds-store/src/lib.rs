@@ -20,15 +20,16 @@
 //!   built for ([`DATA_FEEDS_STORE_ID`]), carries the feed discriminator and version, and belongs
 //!   to the store state and data ID you pass. Valid feeds can only be created at their canonical
 //!   PDA, so existing-feed reads rely on that creation invariant rather than recomputing the
-//!   address. A correctly derived but uninitialized feed returns `NoDataPresent`; a wrong empty
-//!   address returns `AccountMismatch`. Decoding reads only the header fields it needs, in place.
-//!   A read that succeeds uses no heap memory, except for the string [`read_description`]
-//!   returns, so a program can decode any number of feeds in one instruction, even though a Solana
-//!   program's default heap is 32 KiB and is never freed within an instruction. A refused read
-//!   does use heap: Anchor allocates each error it returns, under 256 bytes in the crate's tests
-//!   (three allocations for `NoDataPresent`, five for a version mismatch, which also records the
-//!   two versions). A program that expects many refusals in one instruction, for example when it
-//!   asks for many rounds that may have left the ring, must limit how many reads it makes.
+//!   address. A correctly derived but uninitialized feed returns `NoDataPresent`, except that a
+//!   round read at decimals other than 18 returns `InvalidDecimals` first; a wrong empty address
+//!   returns `AccountMismatch`. Decoding reads only the header fields it needs, in place. A read
+//!   that succeeds uses no heap memory, except for the string [`read_description`] returns, so a
+//!   program can decode any number of feeds in one instruction, even though a Solana program's
+//!   default heap is 32 KiB and is never freed within an instruction. A refused read does use heap:
+//!   Anchor allocates each error it returns, under 256 bytes in the crate's tests (three
+//!   allocations for `NoDataPresent`, five for a version mismatch, which also records the two
+//!   versions). A program that expects many refusals in one instruction, for example when it asks
+//!   for many rounds that may have left the ring, must limit how many reads it makes.
 //! - Calling runs the store's own read instruction, which makes the same account checks. Before
 //!   the call, the crate checks that the program is the store program and that the store state is
 //!   the one you pinned (`expected_state`). After the call, it accepts the answer only if the
@@ -40,7 +41,8 @@
 //! Round reads refuse decimals outside the feed's minimum to 18, a frozen feed, a round that isn't
 //! stored, and a non-zero answer that would round to zero. `decimals` and `description` also refuse
 //! a frozen feed. `get_min_decimals` does not check the freeze. Missing feeds return
-//! `NoDataPresent`. Round IDs keep increasing for the life of a feed.
+//! `NoDataPresent`, except for a round read at decimals other than 18, which returns
+//! `InvalidDecimals`. Round IDs keep increasing for the life of a feed.
 //!
 //! The store's `check_feed_permission` instruction, which says whether a workflow may write a data
 //! ID, is for tooling rather than readers, so the crate doesn't wrap it.
