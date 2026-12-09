@@ -19,7 +19,7 @@ A data ID is 16 bytes, laid out like `DataId.sol`: a compact feed ID (bytes 0–
 - **Feed** (PDA `["feed", state, data_id_32]`): the account readers pass. Its 1,344-byte header holds the latest round, the description, the minimum read decimals, the read freeze, the feed's own workflow list, its answer bounds, its write freeze and its DF1 link. A ring of `max_stored_reports` rounds follows (48 bytes each, round `r` at slot `r % max_stored_reports`). Its layout is public: fields move only with a version bump, and reserved bytes are kept for later fields, including SVR's. Timestamps are u64 Unix seconds.
 - **Store authority** (PDA `["store_authority", state]`): holds tokens and SOL sent to the store, which the owner can recover. It signs nothing else.
 - **DF1 writer** (PDA `["df1_writer", state]`): the writer the store signs DF1 `submit` calls with, set as each linked DF1 feed's writer.
-- **Link marker** (PDA `["df1_link", state, df1_feed]`): which data ID links a DF1 feed, so no two do.
+- **Link marker** (PDA `["df1_link", state, df1_feed]`): which data ID links a DF1 feed, so no two data IDs in one store do. The marker's address includes the store state, so a data ID in another store can link the same DF1 feed.
 
 **Creating a store.** Only the program's upgrade authority can `initialize` a store. It passes a store ID (a `u64`), and `initialize` creates the state account itself at the PDA `["state", store ID as 8 little-endian bytes]`, so a timelock holding the authority can create a store by proposal. The authority becomes the store's owner and pays the state's rent (about 0.023 SOL), so a timelock signer needs that much SOL first. Creating the account in the same instruction leaves no window in which anyone could take over a half-created state account.
 
@@ -44,8 +44,8 @@ The first three skips (invalid data ID, feed not set, write freeze) come before 
 What still fails the whole transaction:
 
 - a malformed payload or metadata;
-- an account that isn't the data ID's feed or linked DF1 feed;
-- a feed passed read-only;
+- an initialized account that isn't the data ID's feed, or a missing or wrong linked DF1 feed (an empty account in a feed's position is skipped as a feed that hasn't been set);
+- a feed passed read-only, for a report that would be stored;
 - a linked DF1 feed passed read-only when the store would write DF1 (see "DF1 feeds").
 
 Why a read-only account aborts rather than skips: the transmitter chooses which accounts are writable, and the DON's signature, which the forwarder checks, doesn't cover that choice. Only a faulty or malicious transmitter passes a needed account read-only. A skip would mark the report delivered and lose the round, while an abort lets another transmitter deliver it.
