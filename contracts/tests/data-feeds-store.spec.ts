@@ -436,7 +436,7 @@ describe("data feeds store", function () {
     it("refuses non feed admins before their arguments, and a removed feed admin", async () => {
       // The feed admin check is an account constraint, so it runs before each instruction's own
       // argument checks: a signer who isn't a feed admin gets `Unauthorized` even when its
-      // arguments are also invalid.
+      // arguments would fail those checks.
       const stateAccounts = (admin: PublicKey) => ({
         feedAdmin: admin,
         state: state.publicKey,

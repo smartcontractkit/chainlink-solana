@@ -44,8 +44,11 @@ pub enum StoreError {
     /// expected type's, or it is too short for that type.
     #[msg("The account isn't one of this program's accounts of the expected type")]
     InvalidAccount,
-    /// `remove_specific_feed_metadata` was called for a feed that has no workflow list of its own,
-    /// including a feed that doesn't exist yet.
+    /// `remove_specific_feed_metadata` was called for a feed that has no workflow list of its own.
+    /// For a feed that doesn't exist yet, the call first creates it, as every per-feed setter
+    /// does, so it returns this error only if that creation succeeds; a missing feed passed
+    /// read-only, or a feed admin short of rent, fails with the creation's error instead. Either
+    /// way the transaction reverts, so no feed is left created.
     #[msg("The feed has no workflow list of its own to remove")]
     FeedNotConfigured,
     /// A ring size is below 2, or would grow a feed account by more than 10 KiB in one

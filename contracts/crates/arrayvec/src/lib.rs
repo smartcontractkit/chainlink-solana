@@ -55,7 +55,10 @@ macro_rules! arrayvec {
             }
 
             pub fn remove(&mut self, index: usize) -> $ty {
-                debug_assert!(index < self.len()); // this will also be asserted by xs[]
+                // `xs[index]` below checks the index only against the capacity, so in a release
+                // build an index from `len` up to the capacity passes it and then panics in
+                // `copy_within`, whose range would start past its end.
+                debug_assert!(index < self.len());
                 let element = self.xs[index];
                 // move index+1..len back by one
                 self.xs.copy_within(index + 1..self.len as usize, index);

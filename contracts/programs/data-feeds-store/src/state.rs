@@ -190,7 +190,8 @@ pub struct StoredReport {
     pub recorded_timestamp: u64,
     /// The slot (the chain's clock tick) in which the round was written.
     pub recorded_slot: u64,
-    /// Always zero. These bytes make the struct's size a multiple of its 16-byte alignment.
+    /// Always zero. These bytes keep the struct at 48 bytes on every target: `i128` is aligned to
+    /// 16 bytes on the host but to 8 bytes on SBF, so without them the size would differ.
     pub _padding0: [u8; 8],
 }
 
@@ -254,6 +255,14 @@ const_assert_eq!(std::mem::offset_of!(Feed, latest_answer), 128);
 const_assert_eq!(std::mem::offset_of!(Feed, description), 144);
 const_assert_eq!(std::mem::offset_of!(Feed, df1_feed), 208);
 const_assert_eq!(std::mem::offset_of!(Feed, specific_workflow_metadata), 272);
+// The ring entry fields that `get_round` and the client crate's `read_round` read, at offsets
+// from the start of each entry in the ring.
+const_assert_eq!(std::mem::offset_of!(StoredReport, answer), 0);
+const_assert_eq!(
+    std::mem::offset_of!(StoredReport, observations_timestamp),
+    16
+);
+const_assert_eq!(std::mem::offset_of!(StoredReport, recorded_timestamp), 24);
 
 // ================================================================
 // │                Instruction arguments and returns             │

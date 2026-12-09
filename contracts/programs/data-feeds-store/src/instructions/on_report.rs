@@ -22,19 +22,21 @@ use crate::{
 ///
 /// Each report passes its data ID's feed, then the linked DF1 feed if the feed has one, even when
 /// the report is then skipped. An empty system account stands for a feed that hasn't been set.
-/// Its address isn't checked, because the DON's report signature covers every account key (the
-/// forwarder checks their hash against the signed report).
+/// Its address isn't checked, because nothing is written for such a report: it is only skipped
+/// with an event. Through the forwarder, the DON's report signature also covers every account key,
+/// but any signer can call `on_report` directly.
 ///
-/// These abort the whole transaction: malformed metadata or payload; a bad state account or
-/// version; a wrong DF1 program or writer account; too few or too many accounts; an initialized
-/// account that isn't this store's feed for the data ID; a missing or wrong linked DF1 feed; a
-/// feed passed read-only for a report that would be stored; a linked DF1 feed passed read-only
-/// when DF1 would be written; and a failing `submit` or event call. The DON's signature doesn't
-/// cover writable flags, so only a faulty or malicious transmitter passes those accounts
-/// read-only, and aborting lets another transmitter deliver the report. Because the signature
-/// covers the account list, changing a data ID's DF1 link while a signed batch is in flight
-/// aborts that whole batch, and resending it fails the same way. Every feed in the batch, not only
-/// the relinked one, then misses that round.
+/// These abort the whole transaction: malformed metadata or payload; a negative chain clock
+/// (`InvalidTimestamp`); a bad state account or version; a wrong DF1 program or writer account; too
+/// few or too many accounts; an initialized account that isn't this store's feed for the data ID; a
+/// missing or wrong linked DF1 feed; a feed passed read-only for a report that would be stored; a
+/// linked DF1 feed passed read-only when DF1 would be written; and a failing `submit` or event
+/// call. The DON's signature doesn't cover writable flags, so only a faulty or malicious
+/// transmitter passes those accounts read-only, and aborting lets another transmitter deliver the
+/// report. Because the signature covers the account list, adding, removing or replacing a data ID's
+/// DF1 feed while a signed batch is in flight aborts that whole batch, and resending it fails the
+/// same way. Every feed in the batch, not only the relinked one, then misses that round. Disabling
+/// or re-enabling the DF1 writes keeps the link, and so the accounts, and aborts nothing.
 pub fn handler<'info>(
     ctx: Context<'_, '_, 'info, 'info, OnReport<'info>>,
     metadata: Vec<u8>,

@@ -87,7 +87,7 @@ func NewCheckFeedPermissionInstruction(
 		// Account 0 "state": Read-only, Non-signer, Required
 		accounts__.Append(solanago.NewAccountMeta(stateAccount, false, false))
 		// Account 1 "feed": Read-only, Non-signer, Required
-		// it doesn't exist, and its contents when it does.
+		// The data ID's feed PDA, which may not exist yet.
 		accounts__.Append(solanago.NewAccountMeta(feedAccount, false, false))
 	}
 
@@ -335,7 +335,7 @@ func NewInitializeInstruction(
 		// account's rent.
 		accounts__.Append(solanago.NewAccountMeta(ownerAccount, true, true))
 		// Account 1 "state": Writable, Non-signer, Required
-		// creates. Anchor checks the address; the handler checks that no account exists there yet.
+		// The new store's state account, at the PDA `["state", store ID]`, which the handler creates.
 		accounts__.Append(solanago.NewAccountMeta(stateAccount, true, false))
 		// Account 2 "program_data": Read-only, Non-signer, Required
 		// The program's ProgramData account, which records the program's upgrade authority.
@@ -448,22 +448,25 @@ func NewOnReportInstruction(
 	// Add the accounts to the instruction.
 	{
 		// Account 0 "forwarder_state": Read-only, Non-signer, Required
-		// does not read it.
+		// The forwarder's state account, which the forwarder always passes first.
 		accounts__.Append(solanago.NewAccountMeta(forwarderStateAccount, false, false))
 		// Account 1 "forwarder_authority": Read-only, Signer, Required
 		// The sender of the reports. A report is only applied when this is the allowed sender of a
-		// workflow permitted for its data ID. That sender is a forwarder's authority PDA, which the
-		// forwarder only signs with after verifying a report, so supporting more forwarders (one per
-		// zone, for example) only takes more workflow entries.
+		// workflow permitted for its data ID. Nothing in the program checks that the sender is a
+		// forwarder: the deployment process sets each allowed sender to a forwarder's authority PDA,
+		// which the forwarder only signs with after verifying a report. Supporting more forwarders
+		// (one per zone, for example) then only takes more workflow entries.
 		accounts__.Append(solanago.NewAccountMeta(forwarderAuthorityAccount, false, true))
 		// Account 2 "state": Read-only, Non-signer, Required
 		// The store state. The handler checks its version once and reuses it for every report.
 		accounts__.Append(solanago.NewAccountMeta(stateAccount, false, false))
 		// Account 3 "df1_program": Read-only, Non-signer, Optional
-		// caller passes this program's ID instead, and DF1 writes are then skipped as `NotPassed`.
+		// The DF1 program, needed when a report's feed links a DF1 feed. To leave it out, the caller
+		// passes this program's ID instead, and DF1 writes are then skipped as `NotPassed`.
 		accounts__.Append(solanago.NewAccountMeta(df1ProgramAccount, false, false))
 		// Account 4 "df1_writer": Read-only, Non-signer, Optional
-		// it out, the caller passes this program's ID instead, as for `df1_program`.
+		// The store's `df1_writer` PDA, needed when a report's feed links a DF1 feed. To leave it out,
+		// the caller passes this program's ID instead, as for `df1_program`.
 		accounts__.Append(solanago.NewAccountMeta(df1WriterAccount, false, false))
 		// Account 5 "event_authority": Read-only, Non-signer, Required
 		accounts__.Append(solanago.NewAccountMeta(eventAuthorityAccount, false, false))
