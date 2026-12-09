@@ -142,7 +142,7 @@ Implementation and regression coverage are in `contracts/programs/data-feeds-sto
 
 ### `2d558e6f`: a DF1 link change aborts in-flight signed batches
 
-**Intended behavior.** The DON signs the account keys. Changing a link changes the account list expected by an already-signed batch, so that batch aborts atomically rather than risking a wrong account interpretation. Other reports in the aborted transaction are rolled back consistently, so every feed in that batch, and each DF1 feed linked to one, misses that round. The cutover runbook explicitly says to change links between rounds.
+**Intended behavior.** The DON signs the account keys. Adding, removing or replacing a data ID's DF1 feed changes the account list expected by an already-signed batch, so that batch aborts atomically rather than risking a wrong account interpretation. Other reports in the aborted transaction are rolled back consistently, so every feed in that batch, and each DF1 feed linked to one, misses that round. The cutover runbook explicitly says to change links between rounds.
 
 ### `c430d2e2`: cleared DF1 link markers retain their rent
 

@@ -118,7 +118,7 @@ If any check fails, the DF1 write is skipped with `Df1WriteSkipped { reason }` a
 **Cutover, per feed:**
 
 1. `set_feeds` for the feed's data ID; let the CRE workflow write it, and compare it with the DF1 feed.
-2. `set_df1_feeds(data_id, df1_feed, write_disabled = false)`. The workflow chooses a report's accounts when it builds the report, and the DON signs them, so a report built before the link changed still carries the old accounts and aborts. Change links between rounds. A link change aborts every signed batch in flight that carries the data ID, and the forwarder can't deliver that batch again, so every feed in it, not only the relinked one, misses that round. Each DF1 feed linked to one of those feeds misses it too.
+2. `set_df1_feeds(data_id, df1_feed, write_disabled = false)`. The workflow chooses a report's accounts when it builds the report, and the DON signs them, so a report built before the link changed still carries the old accounts and aborts. Change links between rounds. Adding, removing or replacing a data ID's DF1 feed aborts every signed batch in flight that carries the data ID, and the forwarder can't deliver that batch again, so every feed in it, not only the relinked one, misses that round. Each DF1 feed linked to one of those feeds misses it too. Disabling or re-enabling a link's DF1 writes keeps the link, and so the accounts, and aborts nothing.
 3. The DF1 feed owner (MCMS on mainnet) calls DF1's `set_writer(df1_writer)`, then stops the feed's OCR2 job.
 4. To roll back: DF1's `set_writer` back to the OCR2 store authority PDA, and restart OCR2.
 
