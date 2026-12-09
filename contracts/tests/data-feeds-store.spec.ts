@@ -418,6 +418,82 @@ describe("data feeds store", function () {
       );
     });
 
+    it("refuses non feed admins before their arguments, and a removed feed admin", async () => {
+      // The feed admin check is an account constraint, so it runs before each instruction's own
+      // argument checks: a signer who isn't a feed admin gets `Unauthorized` even when its
+      // arguments are also invalid.
+      const stateAccounts = (admin: PublicKey) => ({
+        feedAdmin: admin,
+        state: state.publicKey,
+        ...eventAccounts(),
+      });
+      await expectError(
+        program.methods
+          .setDefaultFeedMetadata([workflow()])
+          .accountsStrict(stateAccounts(provider.publicKey))
+          .rpc(),
+        "Unauthorized"
+      );
+      await expectError(
+        program.methods
+          .setMaxObservationForwardDuration(60)
+          .accountsStrict(stateAccounts(provider.publicKey))
+          .rpc(),
+        "Unauthorized"
+      );
+      // A workflow with a zero name is invalid (`InvalidWorkflowName`), and one data ID with two
+      // descriptions is a length mismatch, but the signer is refused first.
+      await expectError(
+        program.methods
+          .setDefaultFeedMetadata([workflow(Buffer.alloc(10))])
+          .accountsStrict(stateAccounts(provider.publicKey))
+          .rpc(),
+        "Unauthorized"
+      );
+      const id = newDataId();
+      await expectError(
+        program.methods
+          .setFeeds([Array.from(id)], ["", ""], [])
+          .accountsStrict(adminAccounts(provider.publicKey))
+          .remainingAccounts([meta(feedPda(id))])
+          .rpc(),
+        "Unauthorized"
+      );
+      // The feed admin gets the argument errors for the same calls.
+      await expectError(
+        setDefault([workflow(Buffer.alloc(10))]),
+        "InvalidWorkflowName"
+      );
+      await expectError(
+        asFeedAdmin(program.methods.setFeeds([Array.from(id)], ["", ""], []), [
+          meta(feedPda(id)),
+        ]),
+        "ArrayLengthMismatch"
+      );
+
+      // A feed admin the owner removes is refused from then on.
+      const [removed] = await newSigners(connection, 1);
+      const setAdmin = (isAdmin: boolean) =>
+        program.methods
+          .setFeedAdmin(removed.keypair.publicKey, isAdmin)
+          .accountsStrict({
+            owner: provider.publicKey,
+            state: state.publicKey,
+            ...eventAccounts(),
+          })
+          .rpc();
+      const setWindow = () =>
+        program.methods
+          .setMaxObservationForwardDuration(3600)
+          .accountsStrict(stateAccounts(removed.keypair.publicKey))
+          .signers([removed.keypair])
+          .rpc();
+      await setAdmin(true);
+      await setWindow();
+      await setAdmin(false);
+      await expectError(setWindow(), "Unauthorized");
+    });
+
     it("sets feeds: creates them, with descriptions and their own workflows", async () => {
       const [a, b] = [newDataId(), newDataId()];
       const before = await connection.getBalance(feedAdmin.keypair.publicKey);

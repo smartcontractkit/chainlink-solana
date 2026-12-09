@@ -33,7 +33,7 @@ Build and test from `contracts`:
 
 - `anchor build` builds every workspace program and the IDLs.
 - `cargo test` runs the Rust unit and property tests of the program and the client crate.
-- `anchor test` runs `tests/data-feeds-store.spec.ts` (30 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
+- `anchor test` runs `tests/data-feeds-store.spec.ts` (31 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
 - `../scripts/test-data-feeds-store-wrong-versions.sh` builds the program and runs three additional instruction tests with preloaded wrong-version state, feed and link-marker accounts.
 - `go test ./gotests -run 'TestDataFeedsStore$' -v` runs the end-to-end suite through a real keystone forwarder at F=2 and F=5, and performs an in-place loader upgrade of the current binary mid-test. It does not test old-layout migration. It needs Docker for the local validator, and the validator must be able to upgrade a program it loaded at startup. On amd64 the test uses `anzaxyz/agave:v2.1.21`. The deployment framework's own Linux image, `solanalabs/solana:v1.18.26`, can't upgrade such a program, because it marks the program's data as executable. On arm64 the framework's default image works as it is.
 
@@ -137,17 +137,17 @@ Every state-changing context uses `#[event_cpi]`, which appends the event author
 
 ### Feed admin, store-wide
 
-Both use `FeedAdminState` (`feed_admin` signer, writable `state`); the signer must be in `feed_admins` (`Unauthorized`).
+Both use `FeedAdminState` (`feed_admin` signer, writable `state`). Its account constraints check the state's layout version (`InvalidAccountVersion`), then that the signer is in `feed_admins` (`Unauthorized`), before the handler checks its arguments.
 
-**`set_default_feed_metadata(workflow_metadata)`**. Replaces the store-wide default workflow list. At most 16 entries (`MaxEntriesExceeded`); this is checked before the feed admin check, so even a caller who isn't a feed admin gets this error for a list that is too long. Each entry needs a non-default sender and a non-zero owner (`InvalidAddress`) and a non-zero name (`InvalidWorkflowName`). Duplicates are not rejected, and the slots a shorter list frees are zeroed. The list may be empty. On EVM the default list can only be replaced; here an empty list leaves only feeds with their own list writable, which revokes a compromised default workflow at once. Event `DefaultFeedMetadataSet`.
+**`set_default_feed_metadata(workflow_metadata)`**. Replaces the store-wide default workflow list. At most 16 entries (`MaxEntriesExceeded`); a caller who isn't a feed admin gets `Unauthorized` instead, because the account constraints run first. Each entry needs a non-default sender and a non-zero owner (`InvalidAddress`) and a non-zero name (`InvalidWorkflowName`). Duplicates are not rejected, and the slots a shorter list frees are zeroed. The list may be empty. On EVM the default list can only be replaced; here an empty list leaves only feeds with their own list writable, which revokes a compromised default workflow at once. Event `DefaultFeedMetadataSet`.
 
 **`set_max_observation_forward_duration(max_observation_forward_secs)`**. Sets the forward window to any `u32`. Event `MaxObservationForwardDurationSecondsUpdated`.
 
 ### Feed admin, per feed
 
-All use `FeedAdminAccounts`: `feed_admin` (writable signer, pays rent), `state` (read-only), `system_program`. The data IDs are an argument; their feeds are the remaining accounts in the same order (for `set_df1_feeds`, the first N remaining accounts). Each handler first checks its own arguments, then calls the shared `update_feeds`:
+All use `FeedAdminAccounts`: `feed_admin` (writable signer, pays rent), `state` (read-only), `system_program`. Its account constraints check the state's layout version (`InvalidAccountVersion`), then that the signer is in `feed_admins` (`Unauthorized`), before any handler runs, so a caller who isn't a feed admin gets `Unauthorized` whatever its arguments. The data IDs are an argument; their feeds are the remaining accounts in the same order (for `set_df1_feeds`, the first N remaining accounts). Each handler then checks its own arguments and calls the shared `update_feeds`:
 
-1. Load the state, check the signer is a feed admin (`Unauthorized`), and require as many feeds as data IDs (`ArrayLengthMismatch`).
+1. Load the state and require as many feeds as data IDs (`ArrayLengthMismatch`).
 2. If any feed account is uninitialized, emit one `FeedsCreated` first, listing each such data ID once, so indexers see a feed created before its settings.
 3. Per data ID:
    - validate it (`InvalidDataId`);
