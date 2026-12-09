@@ -137,7 +137,7 @@ Every build leaves out Anchor's built-in IDL instructions (the program's default
 npx @solana-program/program-metadata write idl <program ID> target/idl/data_feeds_store.json
 ```
 
-Once the MCMS timelock holds the upgrade authority, that write needs the timelock's signature, so it goes through an MCMS proposal like the upgrade itself.
+The command above signs with a local keypair, which works only while that keypair is the upgrade authority, as for the first deployment. Once the MCMS timelock holds the upgrade authority, the metadata write needs the timelock's signature, so it is built as an instruction for an MCMS proposal, like the upgrade itself, rather than sent from a local keypair.
 
 Feed accounts keep their addresses, history and settings across a compatible upgrade. Store states, feeds and DF1 link markers have independent layout versions; an incompatible layout change bumps that account type's version and migrates its accounts explicitly.
 

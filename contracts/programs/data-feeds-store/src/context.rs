@@ -14,8 +14,10 @@ use crate::state::StoreState;
 /// The accounts of `initialize`. Only the program's upgrade authority, the key allowed to redeploy
 /// the program, can create a store, so every store under this program ID was created by its
 /// deployer. `initialize` creates the state account itself, at a PDA of the store ID, so no
-/// half-created account ever waits for it: an account owned by this program but still all zeros
-/// could be taken over by anyone through Anchor's built-in IDL instructions.
+/// half-created account ever waits for it. An account owned by this program but still all zeros
+/// could have been taken over by anyone through Anchor's built-in IDL instructions. The program is
+/// now built without those instructions (`no-idl`), and creating the state here stays as a second
+/// safeguard.
 #[event_cpi]
 #[derive(Accounts)]
 #[instruction(store_id: u64)]

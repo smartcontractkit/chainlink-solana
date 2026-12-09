@@ -392,6 +392,21 @@ describe("data feeds store", function () {
       assert.isTrue(s.owner.equals(provider.publicKey));
     });
 
+    it("refuses Anchor's IDL instructions", async () => {
+      // The program is built with `no-idl`, so an instruction carrying Anchor's IDL tag
+      // (0x0a69e9a778bcf440, little-endian) reaches only the stub, and no one can create the
+      // program's canonical IDL account or other program-owned accounts through it.
+      const idlTag = Buffer.from("40f4bc78a7e9690a", "hex");
+      const tx = new anchor.web3.Transaction().add(
+        new anchor.web3.TransactionInstruction({
+          programId: program.programId,
+          keys: [],
+          data: Buffer.concat([idlTag, Buffer.from([0])]),
+        })
+      );
+      await expectError(provider.sendAndConfirm(tx), "IdlInstructionStub");
+    });
+
     it("gives every error its own code", () => {
       const codes = program.idl.errors!.map((e) => e.code);
       assert.equal(new Set(codes).size, codes.length);
