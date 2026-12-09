@@ -234,7 +234,7 @@ There are four layers, from fastest to most realistic. Commands run from `contra
 
   They run with `cargo test` too.
 
-- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 30 tests) deploys the program to a local Solana node and drives it from TypeScript:
+- **The Anchor spec** (`tests/data-feeds-store.spec.ts`, 31 tests) deploys the program to a local Solana node and drives it from TypeScript:
 
   - a broad set of instructions and their callers;
   - skips and aborts, with the events decoded;

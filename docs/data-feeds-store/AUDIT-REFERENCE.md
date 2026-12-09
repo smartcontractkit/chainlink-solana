@@ -33,7 +33,7 @@ Build and test from `contracts`:
 
 - `anchor build` builds every workspace program and the IDLs.
 - `cargo test` runs the Rust unit and property tests of the program and the client crate.
-- `anchor test` runs `tests/data-feeds-store.spec.ts` (30 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
+- `anchor test` runs `tests/data-feeds-store.spec.ts` (31 tests, including 25 seeded random report batches checked against a model) against a local validator. `Anchor.toml` deploys workspace programs as upgradeable by the provider wallet (`[test] upgradeable = true`), as `initialize` requires.
 - `../scripts/test-data-feeds-store-wrong-versions.sh` builds the program and runs three additional instruction tests with preloaded wrong-version state, feed and link-marker accounts.
 - `go test ./gotests -run 'TestDataFeedsStore$' -v` runs the end-to-end suite through a real keystone forwarder at F=2 and F=5, and performs an in-place loader upgrade of the current binary mid-test. It does not test old-layout migration. It needs Docker for the local validator, and the validator must be able to upgrade a program it loaded at startup. On amd64 the test uses `anzaxyz/agave:v2.1.21`. The deployment framework's own Linux image, `solanalabs/solana:v1.18.26`, can't upgrade such a program, because it marks the program's data as executable. On arm64 the framework's default image works as it is.
 
@@ -115,7 +115,7 @@ Every state-changing context uses `#[event_cpi]`, which appends the event author
 **`initialize(store_id: u64, config: StoreConfig)`**
 
 - Accounts: `owner` (writable signer, pays the rent); `state` (writable, the PDA `["state", store_id]`, checked by Anchor's `seeds` constraint); `program_data` (the program's ProgramData, whose `upgrade_authority_address` must be `owner`, else `Unauthorized`); `system_program`.
-- Why the state is created here: an empty state account owned by the program, created beforehand and waiting for an MCMS proposal, could be taken over by anyone through Anchor's built-in IDL instructions (`IdlCreateBuffer`, then `IdlCloseAccount`), after which `initialize` would always fail. Creating the account inside `initialize` means no such account ever exists.
+- Why the state is created here: an empty state account owned by the program, created beforehand and waiting for an MCMS proposal, could have been taken over by anyone through Anchor's built-in IDL instructions (`IdlCreateBuffer`, then `IdlCloseAccount`), after which `initialize` would always fail. The program is now built without those instructions (`no-idl`, enforced at compile time), so an instruction carrying Anchor's IDL tag fails with `IdlInstructionStub`. Creating the account inside `initialize` stays as a second safeguard: no such account ever exists.
 - `StoreConfig { feed_admins: Vec<Pubkey>, default_max_stored_reports: u64, max_observation_forward_secs: u32, df1_program: Pubkey }`.
 - Checks, in order:
   - `default_max_stored_reports >= 2` and `feed_account_len(default) <= 10,240` (`InvalidMaxStoredReports`);

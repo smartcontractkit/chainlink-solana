@@ -49,6 +49,21 @@ pub mod logic;
 pub mod state;
 pub mod utils;
 
+// An on-chain build of the store must leave out Anchor's built-in IDL instructions, because with
+// them anyone could create the program's canonical IDL account and program-owned accounts with
+// chosen contents. The default `no-idl` feature leaves them out, so a build with default features
+// turned off would quietly bring them back; this stops that build instead. Host builds, IDL
+// generation (`idl-build`) and programs that depend on this crate through `cpi` are not affected.
+#[cfg(all(
+    target_os = "solana",
+    not(feature = "no-idl"),
+    not(feature = "no-entrypoint")
+))]
+compile_error!(
+    "build the data feeds store with the `no-idl` feature, which is on by default, so that \
+     Anchor's built-in IDL instructions are left out"
+);
+
 use anchor_lang::prelude::*;
 
 use context::*;
