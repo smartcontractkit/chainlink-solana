@@ -107,9 +107,11 @@ pub fn check_feed(
 
 /// Returns true if a DF1 feed's decimals are at most the store's 18, so that rescaling an answer
 /// to them only divides. A DF1 feed with more decimals would need the store to multiply its
-/// answers, which overflows an `i128` for large prices and would make every DF1 write of that feed
-/// fail, so `set_df1_feeds` refuses to link it. `data` must already have passed [`check_feed`],
-/// which guarantees that the account is long enough to hold the decimals byte.
+/// answers. That overflows an `i128` for very large answers, and for every answer once the DF1 feed
+/// has 57 or more decimals; each such round then skips its DF1 write with `AnswerOverflow`.
+/// `set_df1_feeds` refuses to link such a feed rather than leave it open to skipped writes. `data`
+/// must already have passed [`check_feed`], which guarantees that the account is long enough to
+/// hold the decimals byte.
 pub fn decimals_supported(data: &[u8]) -> bool {
     data[df1::DECIMALS] <= STORED_DECIMALS
 }

@@ -94,7 +94,7 @@ Leftover accounts abort, as do a malformed payload, a short header, bad fixed ac
 
 ## 5. DF1 write
 
-A feed admin links a data ID to a DF1 feed with `set_df1_feeds`. Creating, changing or enabling a link checks that the account is a DF1 feed `submit` could write. Disabling an existing unchanged link skips that layout check, so it remains available if DF1's layout becomes unsupported. The DF1 feed owner then sets its writer to the store's `df1_writer` PDA `["df1_writer", state]`. Solana can't contain a failed CPI, so before calling `submit` the store checks everything that would make it fail, and skips only the DF1 write if any check fails:
+A feed admin links a data ID to a DF1 feed with `set_df1_feeds`. Creating, changing or enabling a link checks that the account is a DF1 feed `submit` could write, with at most 18 decimals so that rescaling only divides. Disabling an existing unchanged link skips that layout check, so it remains available if DF1's layout becomes unsupported. The DF1 feed owner then sets its writer to the store's `df1_writer` PDA `["df1_writer", state]`. Solana can't contain a failed CPI, so before calling `submit` the store checks everything that would make it fail, and skips only the DF1 write if any check fails:
 
 - The feed's own switch for the DF1 write is off (`Disabled`).
 - The transaction didn't include the DF1 program and writer (`NotPassed`).
