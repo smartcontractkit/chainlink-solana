@@ -171,8 +171,10 @@ fn check_call(
 }
 
 /// Returns the latest round of a data ID at `decimals` by calling the store program.
-/// `expected_state` is the store state you trust; the call fails with `AccountMismatch` if
-/// `store_state` is another one.
+/// `expected_state` is the store state you trust: if `store_state` is another one, the crate
+/// returns `AccountMismatch` before the call. If the store refuses the read, for example with
+/// `NoDataPresent` or `FeedFrozen`, the refusal fails your whole transaction and never reaches your
+/// program; use [`read_latest_round`] to handle it.
 pub fn latest_round<'info>(
     store_program: AccountInfo<'info>,
     store_state: AccountInfo<'info>,
@@ -193,9 +195,11 @@ pub fn latest_round<'info>(
     returned()
 }
 
-/// Returns a stored round of a data ID at `decimals` by calling the store program.
-/// `expected_state` is the store state you trust; the call fails with `AccountMismatch` if
-/// `store_state` is another one.
+/// Returns a stored round of a data ID at `decimals` by calling the store program. `expected_state`
+/// is the store state you trust: if `store_state` is another one, the crate returns
+/// `AccountMismatch` before the call. If the store refuses the read, for example with
+/// `NoDataPresent` or `FeedFrozen`, the refusal fails your whole transaction and never reaches your
+/// program; use [`read_round`] to handle it.
 pub fn get_round<'info>(
     store_program: AccountInfo<'info>,
     store_state: AccountInfo<'info>,
@@ -217,9 +221,11 @@ pub fn get_round<'info>(
     returned()
 }
 
-/// Returns the decimals the store keeps answers in (18) by calling the store program. It fails
-/// with `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one. `expected_state` is
-/// the store state you trust.
+/// Returns the decimals the store keeps answers in (18) by calling the store program.
+/// `expected_state` is the store state you trust: if `store_state` is another one, the crate
+/// returns `AccountMismatch` before the call. If the store refuses the read, with `NoDataPresent`
+/// for an unset feed or `FeedFrozen` for a frozen one, the refusal fails your whole transaction and
+/// never reaches your program; use [`read_decimals`] to handle it.
 pub fn decimals<'info>(
     store_program: AccountInfo<'info>,
     store_state: AccountInfo<'info>,
@@ -239,9 +245,11 @@ pub fn decimals<'info>(
     returned()
 }
 
-/// Returns the description of a data ID's feed by calling the store program. It fails with
-/// `NoDataPresent` for an unset feed and `FeedFrozen` for a frozen one. `expected_state` is the
-/// store state you trust.
+/// Returns the description of a data ID's feed by calling the store program. `expected_state` is
+/// the store state you trust: if `store_state` is another one, the crate returns `AccountMismatch`
+/// before the call. If the store refuses the read, with `NoDataPresent` for an unset feed or
+/// `FeedFrozen` for a frozen one, the refusal fails your whole transaction and never reaches your
+/// program; use [`read_description`] to handle it.
 pub fn description<'info>(
     store_program: AccountInfo<'info>,
     store_state: AccountInfo<'info>,
@@ -262,8 +270,10 @@ pub fn description<'info>(
 }
 
 /// Returns the fewest decimals a read of a data ID may ask for by calling the store program. It
-/// fails with `NoDataPresent` for an unset feed but does not check the read freeze.
-/// `expected_state` is the store state you trust.
+/// does not check the read freeze. `expected_state` is the store state you trust: if `store_state`
+/// is another one, the crate returns `AccountMismatch` before the call. If the store refuses the
+/// read, with `NoDataPresent` for an unset feed, the refusal fails your whole transaction and never
+/// reaches your program; use [`read_min_decimals`] to handle it.
 pub fn get_min_decimals<'info>(
     store_program: AccountInfo<'info>,
     store_state: AccountInfo<'info>,
