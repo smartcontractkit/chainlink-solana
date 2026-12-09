@@ -33,7 +33,8 @@ use crate::{
 /// cover writable flags, so only a faulty or malicious transmitter passes those accounts
 /// read-only, and aborting lets another transmitter deliver the report. Because the signature
 /// covers the account list, changing a data ID's DF1 link while a signed batch is in flight
-/// aborts that batch.
+/// aborts that whole batch, and resending it fails the same way. Every feed in the batch, not only
+/// the relinked one, then misses that round.
 pub fn handler<'info>(
     ctx: Context<'_, '_, 'info, 'info, OnReport<'info>>,
     metadata: Vec<u8>,
