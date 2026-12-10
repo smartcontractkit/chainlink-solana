@@ -70,7 +70,7 @@ use context::*;
 use instructions::*;
 use state::{Round, StoreConfig, WorkflowMetadata};
 
-declare_id!("DFstorGMEkz5PvYzPSbZg57kkwqembu4iMjM8eu1wpVi");
+declare_id!("DFStorEvq9JpFHrNbk3rPg2SSzL1iEcNPpcRAKFBGc9B");
 
 #[program]
 pub mod data_feeds_store {

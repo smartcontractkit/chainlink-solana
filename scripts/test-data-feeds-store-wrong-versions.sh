@@ -36,7 +36,7 @@ solana-test-validator \
   --gossip-port "$gossip_port" \
   --dynamic-port-range 19100-19200 \
   --mint "$(solana-keygen pubkey id.json)" \
-  --upgradeable-program DFstorGMEkz5PvYzPSbZg57kkwqembu4iMjM8eu1wpVi \
+  --upgradeable-program DFStorEvq9JpFHrNbk3rPg2SSzL1iEcNPpcRAKFBGc9B \
     target/deploy/data_feeds_store.so id.json \
   "${account_args[@]}" \
   > "$log" 2>&1 &
