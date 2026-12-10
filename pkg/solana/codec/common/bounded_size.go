@@ -143,7 +143,7 @@ func (b *boundedSize) Decode(encoded []byte) (any, []byte, error) {
 		return nil, nil, fmt.Errorf("%w: element count %d exceeds the maximum of %d for solana data", types.ErrInvalidEncoding, count, b.maxCount)
 	}
 
-	if count > len(bytes)/b.minWireBytes {
+	if b.minWireBytes > 0 && count > len(bytes)/b.minWireBytes {
 		return nil, nil, fmt.Errorf("%w: slice length %d exceeds remaining input of %d bytes", types.ErrInvalidEncoding, count, len(bytes))
 	}
 
