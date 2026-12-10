@@ -5,4 +5,4 @@ package data_feeds_store
 
 import solanago "github.com/gagliardetto/solana-go"
 
-var ProgramID = solanago.MustPublicKeyFromBase58("9qCsUGTdKCanybkroJuPzAhuRU8P2SZN4NCexevSZAwu")
+var ProgramID = solanago.MustPublicKeyFromBase58("DFstorGMEkz5PvYzPSbZg57kkwqembu4iMjM8eu1wpVi")

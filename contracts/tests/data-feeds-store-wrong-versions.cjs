@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 
 const PROGRAM_ID = new PublicKey(
-  "9qCsUGTdKCanybkroJuPzAhuRU8P2SZN4NCexevSZAwu"
+  "DFstorGMEkz5PvYzPSbZg57kkwqembu4iMjM8eu1wpVi"
 );
 const STORE_ID = 424242;
 const WRONG_STATE_STORE_ID = 424243;
