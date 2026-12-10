@@ -37,6 +37,18 @@ func newTransferTx(t *testing.T, payer solanaGo.PublicKey) *solanaGo.Transaction
 	return tx
 }
 
+// toV1Tx returns a copy of tx with its message set to the V1 format.
+func toV1Tx(tx solanaGo.Transaction) (solanaGo.Transaction, error) {
+	v1Tx := utils.DeepCopyTx(tx)
+	if _, err := v1Tx.Message.SetVersion(solanaGo.MessageVersionV1); err != nil {
+		return solanaGo.Transaction{}, err
+	}
+	if err := validateV1Tx(v1Tx); err != nil {
+		return solanaGo.Transaction{}, err
+	}
+	return v1Tx, nil
+}
+
 func TestToV1Tx(t *testing.T) {
 	t.Parallel()
 	payer := solanaGo.PublicKey{1}
