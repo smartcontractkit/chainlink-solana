@@ -30,6 +30,16 @@ func minWireElementBytes(element encodings.TypeCodec) int {
 	return 1
 }
 
+// checkNonZeroSizeElement rejects elements that occupy no bytes on the wire (an
+// empty array, an empty struct, or any array or struct made only of those).
+func checkNonZeroSizeElement(element encodings.TypeCodec) error {
+	if fixed, err := element.FixedSize(); err == nil && fixed == 0 {
+		return fmt.Errorf("%w: zero-size array and vector elements are not supported", types.ErrInvalidConfig)
+	}
+
+	return nil
+}
+
 // maxElementCount returns the largest number of elements of the given type that
 // can fit within MaxAccountBytes.
 //
@@ -60,6 +70,10 @@ func CheckElementCount(count int, element encodings.TypeCodec) error {
 		return fmt.Errorf("%w: element codec must be non-nil", types.ErrInvalidConfig)
 	}
 
+	if err := checkNonZeroSizeElement(element); err != nil {
+		return err
+	}
+
 	limit := maxElementCount(element)
 	if count > limit {
 		return fmt.Errorf("%w: element count %d exceeds the maximum of %d for solana data", types.ErrInvalidConfig, count, limit)
@@ -85,6 +99,10 @@ func CheckElementCount(count int, element encodings.TypeCodec) error {
 func NewBoundedSize(size, element encodings.TypeCodec) (encodings.TypeCodec, error) {
 	if size == nil || element == nil {
 		return nil, fmt.Errorf("%w: size and element codecs must be non-nil", types.ErrInvalidConfig)
+	}
+
+	if err := checkNonZeroSizeElement(element); err != nil {
+		return nil, err
 	}
 
 	return &boundedSize{
@@ -124,7 +142,7 @@ func (b *boundedSize) Decode(encoded []byte) (any, []byte, error) {
 		return nil, nil, fmt.Errorf("%w: element count %d exceeds the maximum of %d for solana data", types.ErrInvalidEncoding, count, b.maxCount)
 	}
 
-	if b.minWireBytes > 0 && count > len(bytes)/b.minWireBytes {
+	if count > len(bytes)/b.minWireBytes {
 		return nil, nil, fmt.Errorf("%w: slice length %d exceeds remaining input of %d bytes", types.ErrInvalidEncoding, count, len(bytes))
 	}
 
