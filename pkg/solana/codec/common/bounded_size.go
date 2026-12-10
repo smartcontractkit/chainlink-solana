@@ -19,9 +19,10 @@ const MaxAccountBytes = 10 * 1024 * 1024
 const minVariableElementBytes = 4
 
 // minWireElementBytes returns a lower bound on the encoded size of one element.
-// Fixed-size elements report their exact size, which may be zero. Variable-size
-// elements are bounded by one byte, the smallest footprint any of them (an
-// option tag, an enum discriminant, a length prefix) can have.
+// Fixed-size elements report their exact size. Variable-size elements are bounded
+// by one byte, the smallest footprint any of them (an option tag, an enum
+// discriminant, a length prefix) can have. Callers must reject zero-size elements
+// first (see checkNonZeroSizeElement), so the result is always at least one.
 func minWireElementBytes(element encodings.TypeCodec) int {
 	if fixed, err := element.FixedSize(); err == nil {
 		return fixed
