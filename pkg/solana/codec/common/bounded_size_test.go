@@ -159,3 +159,43 @@ func TestNewBoundedString(t *testing.T) {
 	_, _, err = codec.Decode([]byte{0xFF, 0xFF, 0xFF, 0x7F})
 	require.ErrorContains(t, err, "exceeds the maximum")
 }
+
+func TestCheckElementCount_RejectsZeroSizeElements(t *testing.T) {
+	t.Parallel()
+
+	builder := binary.LittleEndian()
+	empty, err := encodings.NewArray(0, builder.Uint8())
+	require.NoError(t, err)
+
+	// an empty array is valid on its own, but not as the element of another array
+	require.NoError(t, commoncodec.CheckElementCount(0, builder.Uint8()))
+	require.ErrorContains(t, commoncodec.CheckElementCount(1, empty), "zero-size")
+
+	// zero-size stays zero-size through nesting, which is what multiplied the counts
+	nested, err := encodings.NewArray(commoncodec.MaxAccountBytes/4, empty)
+	require.NoError(t, err)
+	require.ErrorContains(t, commoncodec.CheckElementCount(commoncodec.MaxAccountBytes/4, nested), "zero-size")
+}
+
+func TestNewBoundedSlice_RejectsZeroSizeElements(t *testing.T) {
+	t.Parallel()
+
+	builder := binary.LittleEndian()
+	empty, err := encodings.NewArray(0, builder.Uint8())
+	require.NoError(t, err)
+
+	_, err = commoncodec.NewBoundedSlice(empty, builder)
+	require.ErrorContains(t, err, "zero-size")
+}
+
+func TestNewBoundedSlice_EveryElementConsumesInput(t *testing.T) {
+	t.Parallel()
+
+	builder := binary.LittleEndian()
+	codec, err := commoncodec.NewBoundedSlice(builder.Uint8(), builder)
+	require.NoError(t, err)
+
+	// a prefix claiming 1000 elements with no bytes behind it must be rejected
+	_, _, err = codec.Decode([]byte{0xE8, 0x03, 0x00, 0x00})
+	require.ErrorContains(t, err, "exceeds remaining input")
+}

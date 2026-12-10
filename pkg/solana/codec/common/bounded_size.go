@@ -19,15 +19,26 @@ const MaxAccountBytes = 10 * 1024 * 1024
 const minVariableElementBytes = 4
 
 // minWireElementBytes returns a lower bound on the encoded size of one element.
-// Fixed-size elements report their exact size, which may be zero. Variable-size
-// elements are bounded by one byte, the smallest footprint any of them (an
-// option tag, an enum discriminant, a length prefix) can have.
+// Fixed-size elements report their exact size. Variable-size elements are bounded
+// by one byte, the smallest footprint any of them (an option tag, an enum
+// discriminant, a length prefix) can have. Callers must reject zero-size elements
+// first (see checkNonZeroSizeElement), so the result is always at least one.
 func minWireElementBytes(element encodings.TypeCodec) int {
 	if fixed, err := element.FixedSize(); err == nil {
 		return fixed
 	}
 
 	return 1
+}
+
+// checkNonZeroSizeElement rejects elements that occupy no bytes on the wire (an
+// empty array, an empty struct, or any array or struct made only of those).
+func checkNonZeroSizeElement(element encodings.TypeCodec) error {
+	if fixed, err := element.FixedSize(); err == nil && fixed == 0 {
+		return fmt.Errorf("%w: zero-size array and vector elements are not supported", types.ErrInvalidConfig)
+	}
+
+	return nil
 }
 
 // maxElementCount returns the largest number of elements of the given type that
@@ -60,6 +71,10 @@ func CheckElementCount(count int, element encodings.TypeCodec) error {
 		return fmt.Errorf("%w: element codec must be non-nil", types.ErrInvalidConfig)
 	}
 
+	if err := checkNonZeroSizeElement(element); err != nil {
+		return err
+	}
+
 	limit := maxElementCount(element)
 	if count > limit {
 		return fmt.Errorf("%w: element count %d exceeds the maximum of %d for solana data", types.ErrInvalidConfig, count, limit)
@@ -85,6 +100,10 @@ func CheckElementCount(count int, element encodings.TypeCodec) error {
 func NewBoundedSize(size, element encodings.TypeCodec) (encodings.TypeCodec, error) {
 	if size == nil || element == nil {
 		return nil, fmt.Errorf("%w: size and element codecs must be non-nil", types.ErrInvalidConfig)
+	}
+
+	if err := checkNonZeroSizeElement(element); err != nil {
+		return nil, err
 	}
 
 	return &boundedSize{
