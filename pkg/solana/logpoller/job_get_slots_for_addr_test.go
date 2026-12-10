@@ -142,4 +142,57 @@ func TestGetSlotsForAddressJob(t *testing.T) {
 		requireJobIsDone(t, secondJob.Done(), "expected second job to be done")
 		require.Equal(t, []uint64{19, 18}, actualSlots)
 	})
+	t.Run("Keeps upper bound when the first page is entirely above the range", func(t *testing.T) {
+		// The range is [10, 20]. All slots on the first page are newer than 20.
+		client := mocks.NewRPCClient(t)
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 40}, {Slot: 35, Signature: sig}}, nil).Once()
+		workers := mocks.NewWorkerGroup(t)
+		var secondJob *getSlotsForAddressJob
+		workers.EXPECT().Do(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, rawJob worker.Job) error {
+			job, ok := rawJob.(*getSlotsForAddressJob)
+			require.True(t, ok)
+			require.Equal(t, from, job.from)
+			// The next page job must keep to=20, not take the oldest slot of this page (35).
+			require.Equal(t, to, job.to)
+			require.Equal(t, sig, job.beforeSig)
+			secondJob = job
+			return nil
+		})
+		var actualSlots []uint64
+		firstJob := newGetSlotsForAddress(logger.TestSugared(t), client, workers, func(s uint64) {
+			actualSlots = append(actualSlots, s)
+		}, address, from, to)
+		require.NoError(t, firstJob.Run(t.Context()))
+		require.Empty(t, actualSlots)
+		require.NotNil(t, secondJob)
+
+		// Slots 30 and 21 are above the range and must be skipped.
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 30}, {Slot: 21}, {Slot: 20}, {Slot: 15}, {Slot: 9}}, nil).Once()
+		require.NoError(t, secondJob.Run(t.Context()))
+		requireJobIsDone(t, firstJob.Done(), "expected first job to be done")
+		require.Equal(t, []uint64{20, 15}, actualSlots)
+	})
+	t.Run("Next page job logs history error without panic", func(t *testing.T) {
+		client := mocks.NewRPCClient(t)
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return([]*rpc.TransactionSignature{{Slot: 20, Signature: sig}}, nil).Once()
+		workers := mocks.NewWorkerGroup(t)
+		var secondJob *getSlotsForAddressJob
+		workers.EXPECT().Do(mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, rawJob worker.Job) error {
+			secondJob = rawJob.(*getSlotsForAddressJob)
+			return nil
+		})
+		lggr, observed := logger.TestObservedSugared(t, zapcore.DebugLevel)
+		firstJob := newGetSlotsForAddress(lggr, client, workers, func(uint64) {}, address, from, to)
+		require.NoError(t, firstJob.Run(t.Context()))
+		require.NotNil(t, secondJob)
+
+		// The history error on a later page goes to the critical log of the next page job.
+		client.EXPECT().GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+			Return(nil, errors.New(historyErrorMsg)).Once()
+		require.ErrorContains(t, secondJob.Run(t.Context()), historyErrorMsg)
+		tests.RequireLogMessage(t, observed, "RPC signaled that transaction history is not available")
+	})
 }
