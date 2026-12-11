@@ -144,8 +144,7 @@
           "name": "state"
         },
         {
-          "name": "oracles_config",
-          "writable": true
+          "name": "oracles_config"
         },
         {
           "name": "transmitter",
@@ -559,10 +558,6 @@
             "type": {
               "array": ["u8", 32]
             }
-          },
-          {
-            "name": "result",
-            "type": "bool"
           }
         ]
       }
