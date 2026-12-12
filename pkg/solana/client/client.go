@@ -140,7 +140,7 @@ func newRPCClientWithLimitedTransport(endpoint string) *rpc.Client {
 		Transport: &sizeLimitedTransport{RoundTripper: http.DefaultTransport},
 	}
 	jrpc := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
-	return rpc.NewWithCustomRPCClient(jrpc)
+	return rpc.NewWithCustomRPCClient(&redactingRPCClient{inner: jrpc, r: newURLRedactor(endpoint)})
 }
 
 // errResponseTooLarge is returned when a response body exceeds the limit set via
