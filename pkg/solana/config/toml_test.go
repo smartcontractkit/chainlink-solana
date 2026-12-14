@@ -122,3 +122,20 @@ func TestTOMLConfig_SetFrom(t *testing.T) {
 	config.SetFrom(&fullConfig)
 	require.Equal(t, fullConfig, config)
 }
+
+func TestNewDecodedTOMLConfig_ErrorDoesNotEchoConfig(t *testing.T) {
+	t.Parallel()
+
+	raw := `ChainID = 'mainnet'
+UnknownField = 'x'
+
+[[Nodes]]
+Name = 'primary'
+URL = 'https://user:SECRETPW@node.example.com/v2/SECRETKEY?apikey=SECRETQUERY'
+`
+	_, err := NewDecodedTOMLConfig(raw)
+	require.Error(t, err)
+	for _, secret := range []string{"SECRETPW", "SECRETKEY", "SECRETQUERY", "node.example.com"} {
+		require.NotContains(t, err.Error(), secret)
+	}
+}
