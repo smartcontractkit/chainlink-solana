@@ -145,7 +145,7 @@ type verifiedCachedClient struct {
 	skipVerification bool
 	chainID          string
 	expectedChainID  string
-	nodeURL          string
+	nodeName         string
 
 	chainIDVerified     bool
 	chainIDVerifiedLock sync.RWMutex
@@ -179,7 +179,7 @@ func (v *verifiedCachedClient) verifyChainID(ctx context.Context) (bool, error) 
 		if err == nil {
 			if v.chainID != v.expectedChainID {
 				v.chainIDVerified = false
-				return v.chainIDVerified, fmt.Errorf("client returned mismatched chain id (expected: %s, got: %s): %s", v.expectedChainID, v.chainID, v.nodeURL)
+				return v.chainIDVerified, fmt.Errorf("client returned mismatched chain id (expected: %s, got: %s): node %s", v.expectedChainID, v.chainID, v.nodeName)
 			}
 		}
 	}
@@ -308,7 +308,7 @@ func newChain(id string, cfg *config.TOMLConfig, ks core.Keystore, lggr logger.L
 			}
 			rpcClient, err := client.NewMultiNodeClient(nodeInfo.URL.String(), cfg, DefaultRequestTimeout, logger.Named(lggr, "Client."+*nodeInfo.Name))
 			if err != nil {
-				lggr.Warnw("failed to create client", "name", *nodeInfo.Name, "solana-url", nodeInfo.URL.String(), "err", err.Error())
+				lggr.Warnw("failed to create client", "name", *nodeInfo.Name, "err", err.Error())
 				return nil, fmt.Errorf("failed to create client: %w", err)
 			}
 
@@ -592,7 +592,7 @@ func (c *chain) getClient(ctx context.Context) (client.ReaderWriter, error) {
 		client, err = c.verifiedClient(node)
 		// if error, try another node
 		if err != nil {
-			c.lggr.Warnw("failed to create node", "name", node.Name, "solana-url", node.URL, "err", err.Error())
+			c.lggr.Warnw("failed to create node", "name", node.Name, "err", err.Error())
 			continue
 		}
 		// if all checks passed, mark found and break loop
@@ -602,7 +602,7 @@ func (c *chain) getClient(ctx context.Context) (client.ReaderWriter, error) {
 	if client == nil {
 		return nil, errors.New("no node valid nodes available")
 	}
-	c.lggr.Debugw("Created client", "name", node.Name, "solana-url", node.URL)
+	c.lggr.Debugw("Created client", "name", node.Name)
 	return client, nil
 }
 
@@ -615,7 +615,7 @@ func (c *chain) verifiedClient(node *config.Node) (client.ReaderWriter, error) {
 	}
 
 	if node.Name == nil || node.URL == nil {
-		return nil, fmt.Errorf("node config contains nil: %+v", node)
+		return nil, errors.New("node config contains nil name or url")
 	}
 
 	url := node.URL.String()
@@ -634,7 +634,7 @@ func (c *chain) verifiedClient(node *config.Node) (client.ReaderWriter, error) {
 
 	if !exists {
 		cl = &verifiedCachedClient{
-			nodeURL:          url,
+			nodeName:         *node.Name,
 			expectedChainID:  c.id,
 			skipVerification: skipVerification,
 		}
