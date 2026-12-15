@@ -102,7 +102,6 @@ func TestApplyComputeBudget_ClampsLimit(t *testing.T) {
 		require.Equal(t, uint32(MaxComputeUnitLimit), *tx.Message.TransactionConfig.ComputeUnitLimit)
 		require.Equal(t, uint64(1_400), *tx.Message.TransactionConfig.PriorityFee)
 	})
-
 }
 
 func TestApplyComputeBudget_V1ZeroLimit(t *testing.T) {
