@@ -404,7 +404,7 @@ func TestValidateTxSize(t *testing.T) {
 			built.Signatures = append(built.Signatures, solanaGo.Signature{})
 			raw, err := built.MarshalBinary()
 			require.NoError(t, err)
-			require.Equal(t, tc.limit, len(raw))
+			require.Len(t, raw, tc.limit)
 		})
 	}
 }
