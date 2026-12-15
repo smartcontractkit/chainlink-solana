@@ -451,7 +451,7 @@ func (txm *Txm) processConfirmations(ctx context.Context, client client.ReaderWr
 				if status == nil {
 					// sig not found could mean invalid tx or not picked up yet, keep polling
 					// we also need to check if a re-org has occurred for this sig and handle it
-					txm.handleReorg(ctx, client, sig, status)
+					txm.handleReorg(ctx, sig, status)
 					txm.handleNotFoundSignatureStatus(ctx, sig)
 					continue
 				}
@@ -466,7 +466,7 @@ func (txm *Txm) processConfirmations(ctx context.Context, client client.ReaderWr
 				case rpc.ConfirmationStatusProcessed:
 					// if signature is processed, keep polling for confirmed or finalized status
 					// we also need to check if a re-org has occurred for this sig and handle it
-					txm.handleReorg(ctx, client, sig, status)
+					txm.handleReorg(ctx, sig, status)
 					txm.handleProcessedSignatureStatus(ctx, sig)
 				case rpc.ConfirmationStatusConfirmed:
 					// if signature is confirmed, keep polling for finalized status
@@ -525,10 +525,13 @@ func (txm *Txm) handleErrorSignatureStatus(ctx context.Context, sig solanaGo.Sig
 // - Confirmed -> Processed || Not Found
 // - Processed -> Not Found
 //
+// The original tx remains valid until its lastValidBlockHeight, so it may still land after the re-org. Rebuilding it right away
+// with a new blockhash risks executing the payload twice, and dropping the original signature would hide the outcome of the original tx.
 // When a signature re-org is detected, the following steps are taken:
-// - Revert the prior transaction state to AwaitingBroadcast and remove all associated signatures, and cancel the prior context.
-// - Rebroadcast the prior transaction with a new blockhash and an updated compute unit price.
-func (txm *Txm) handleReorg(ctx context.Context, client client.ReaderWriter, sig solanaGo.Signature, status *rpc.SignatureStatusesResult) {
+// - Revert the tx to Broadcasted, keeping all of its signatures tracked.
+// - Resend the original signed tx (without fee bumping) until the retry timeout or the blockhash expires.
+// - Once the blockhash expires, the regular expiration path rebuilds the tx with a new blockhash.
+func (txm *Txm) handleReorg(ctx context.Context, sig solanaGo.Signature, status *rpc.SignatureStatusesResult) {
 	// Determine if a re-org has occurred
 	sigState := txmutils.ConvertStatus(status)
 	txID, hasReorg := txm.txs.IsTxReorged(sig, sigState)
@@ -536,32 +539,43 @@ func (txm *Txm) handleReorg(ctx context.Context, client client.ReaderWriter, sig
 		return
 	}
 
-	// At this point, we have detected a re-org. We need to rebroadcast the tx.
 	txm.lggr.Debugw("re-org detected for transaction", "txID", txID, "signature", sig)
+
+	// Revert to Broadcasted keeping the original signatures. The new ctx is used to stop the resend loop.
 	pTx, err := txm.txs.GetPendingTx(txID)
 	if err != nil {
-		txm.lggr.Errorw("failed to get pending tx for rebroadcast", "txID", txID, "error", err)
+		txm.lggr.Errorw("failed to get pending tx for re-org resend", "txID", txID, "error", err)
 		return
 	}
-
-	// The previous blockhash is invalid. We need to request a new one and rebroadcast the tx with it.
-	blockhash, err := client.LatestBlockhash(ctx)
+	// ctx is the confirm loop's lifecycle ctx, so the resend loop outlives this confirmation pass
+	retryCtx, cancel := context.WithTimeout(ctx, pTx.cfg.Timeout)
+	pTx, err = txm.txs.RevertToBroadcasted(cancel, txID)
 	if err != nil {
-		txm.lggr.Errorw("failed to getLatestBlockhash for rebroadcast", "error", err)
-		return
-	}
-	if blockhash == nil || blockhash.Value == nil {
-		txm.lggr.Errorw("nil pointer returned from getLatestBlockhash for rebroadcast")
+		cancel()
+		if !errors.Is(err, ErrAlreadyInExpectedState) {
+			txm.lggr.Errorw("failed to revert re-orged tx to broadcasted", "txID", txID, "error", err)
+		}
 		return
 	}
 
-	// Rebroadcasts tx with new blockhash after removing prior tx and signatures associated with it, cancelling prior ctx and updating compute unit price.
-	newSig, err := txm.rebroadcastWithGivenBlockhash(ctx, pTx, blockhash.Value.Blockhash, blockhash.Value.LastValidBlockHeight)
+	// Rebuild the original tx: same blockhash and base fee deterministically produce the original signature.
+	// Fee bumping is disabled so that the resend loop does not allocate additional signatures.
+	pTx.cfg.FeeBumpPeriod = 0
+	origTx, err := txm.buildTx(retryCtx, pTx, 0)
 	if err != nil {
-		return // logging handled inside the func
+		cancel()
+		txm.lggr.Errorw("failed to rebuild original tx for re-org resend", "txID", txID, "error", err)
+		return
 	}
+	origSig := origTx.Signatures[0]
 
-	txm.lggr.Debugw("re-orged tx was rebroadcasted successfully", "id", pTx.id, "newSig", newSig)
+	txm.done.Add(1)
+	go func() {
+		defer txm.done.Done()
+		txm.retryTx(retryCtx, cancel, pTx, origTx, origSig)
+	}()
+
+	txm.lggr.Debugw("re-orged tx is being resent until its blockhash expires", "id", txID, "signature", origSig, "lastValidBlockHeight", pTx.lastValidBlockHeight)
 }
 
 // handleProcessedSignatureStatus handles the case where a transaction signature is in the "processed" state on-chain.
@@ -637,6 +651,18 @@ func (txm *Txm) rebroadcastExpiredTxs(ctx context.Context, client client.ReaderW
 	// rebroadcast each expired tx
 	for _, expiredTx := range expiredBroadcastedTxes {
 		txm.lggr.Debugw("transaction expired, rebroadcasting", "id", expiredTx.id, "signature", expiredTx.signatures, "lastValidBlockHeight", expiredTx.lastValidBlockHeight, "currentBlockHeight", blockHeight)
+		// The original tx (or a fee-bumped variant) may have landed while we saw it as not found (e.g. lagging RPC or re-org).
+		// Rebuilding would drop the tracked signatures and risk executing the payload twice, so fail closed.
+		onChain, err := txm.anySignatureOnChain(ctx, client, expiredTx.signatures)
+		if err != nil {
+			txm.lggr.Errorw("failed to check signatures before expired tx rebroadcast, skipping", "id", expiredTx.id, "signatures", expiredTx.signatures, "error", err)
+			continue
+		}
+		if onChain {
+			txm.lggr.Warnw("expired tx has a signature already on-chain, skipping rebroadcast", "id", expiredTx.id, "signatures", expiredTx.signatures)
+			continue
+		}
+
 		newSig, err := txm.rebroadcastWithGivenBlockhash(ctx, expiredTx, blockhash.Value.Blockhash, blockhash.Value.LastValidBlockHeight)
 		if err != nil {
 			continue // logging handled inside the func
@@ -644,6 +670,28 @@ func (txm *Txm) rebroadcastExpiredTxs(ctx context.Context, client client.ReaderW
 
 		txm.lggr.Debugw("expired tx was rebroadcasted successfully", "id", expiredTx.id, "newSig", newSig)
 	}
+}
+
+// anySignatureOnChain returns true if any of the given signatures has a status on-chain (including a tx that landed with an error).
+// A BlockhashNotFound error status means the tx never landed, so it is not counted.
+func (txm *Txm) anySignatureOnChain(ctx context.Context, client client.ReaderWriter, sigs []solanaGo.Signature) (bool, error) {
+	if len(sigs) == 0 {
+		return false, nil
+	}
+	statuses, err := client.SignatureStatuses(ctx, sigs)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range statuses {
+		if s == nil {
+			continue
+		}
+		if s.Err != nil && strings.Contains(fmt.Sprintf("%v", s.Err), "BlockhashNotFound") {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // goroutine that simulates tx (use a bounded number of goroutines to pick from queue?)
