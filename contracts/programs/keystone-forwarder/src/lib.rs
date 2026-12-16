@@ -26,7 +26,7 @@ mod events;
 mod state;
 mod utils;
 
-declare_id!("whV7Q5pi17hPPyaPksToDw1nMx6Lh8qmNWKFaLRQ4wz");
+declare_id!("5A1YeKi96cqP5gL29qfZ5yz6pyK7JnQV7x2CVDyC19zW");
 
 /// Forwarder authenticates chainlink reports and relays them to designated receiver programs.
 #[program]
