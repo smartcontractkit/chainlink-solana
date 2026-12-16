@@ -733,6 +733,10 @@ func (txm *Txm) Enqueue(ctx context.Context, accountID string, tx *solanaGo.Tran
 		}
 	}
 
+	if err := validateTxSize(*tx); err != nil {
+		return fmt.Errorf("error in soltxm.Enqueue: %w", err)
+	}
+
 	return txm.enqueue(ctx, accountID, *tx, txID, txLastValidBlockHeight, txCfgs...)
 }
 
