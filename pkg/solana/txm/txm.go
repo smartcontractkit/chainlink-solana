@@ -1,6 +1,7 @@
 package txm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -279,7 +280,14 @@ func (txm *Txm) retryTx(ctx context.Context, cancel context.CancelFunc, msg pend
 
 	deltaT := 1 // initial delay in ms
 	tick := time.After(0)
-	bumpCount := 0
+	bumpCount := 0 // fee-attempt counter passed to buildTx
+	sigIndex := 0  // index of the latest distinct signature in sigs; only advances when a bump changes the signed tx
+	lastMsgBytes, err := currentTx.Message.MarshalBinary()
+	if err != nil {
+		cancel()
+		txm.lggr.Errorw("failed to marshal initial tx message", "error", err, "id", msg.id)
+		return
+	}
 	bumpTime := time.Now()
 	var wg sync.WaitGroup
 
@@ -297,28 +305,38 @@ func (txm *Txm) retryTx(ctx context.Context, cancel context.CancelFunc, msg pend
 				bumpCount++
 				bumpTime = time.Now()
 				// Build new transaction with bumped fee and replace current tx
-				var err error
-				currentTx, err = txm.buildTx(ctx, msg, bumpCount)
+				bumpedTx, err := txm.buildTx(ctx, msg, bumpCount)
 				if err != nil {
 					// Exit if unable to build transaction for retrying
 					txm.lggr.Errorw("failed to build bumped retry tx", "error", err, "id", msg.id)
 					return
 				}
-				// allocates space for new signature that will be introduced in handleRetry if needs bumping.
-				index := sigs.Allocate()
-				if index != bumpCount {
-					txm.lggr.Errorw("invariant violation: index does not match bumpCount", "index", index, "bumpCount", bumpCount)
+				currentTx = bumpedTx
+				bumpedMsgBytes, err := currentTx.Message.MarshalBinary()
+				if err != nil {
+					txm.lggr.Errorw("failed to marshal bumped retry tx message", "error", err, "id", msg.id)
 					return
+				}
+				// The bumped fee may not change the signed message (e.g. V1 priority fees are rounded to whole lamports,
+				// or the price is clamped to the max). An identical message has an identical signature, so treat it as a
+				// plain rebroadcast instead of allocating a signature slot that would never be set.
+				if bytes.Equal(bumpedMsgBytes, lastMsgBytes) {
+					shouldBump = false
+					txm.lggr.Debugw("bumped fee did not change the transaction, rebroadcasting without new signature", "id", msg.id, "bumpCount", bumpCount)
+				} else {
+					// allocates space for new signature that will be introduced in handleRetry if needs bumping.
+					sigIndex = sigs.Allocate()
+					lastMsgBytes = bumpedMsgBytes
 				}
 			}
 
 			// Start a goroutine to handle the retry attempt
 			// takes currentTx and rebroadcast. If needs bumping it will new signature to already allocated space in txmutils.SignatureList.
 			wg.Add(1)
-			go func(bump bool, count int, retryTx solanaGo.Transaction) {
+			go func(bump bool, index int, retryTx solanaGo.Transaction) {
 				defer wg.Done()
-				txm.handleRetry(ctx, cancel, msg, bump, count, retryTx, sigs)
-			}(shouldBump, bumpCount, currentTx)
+				txm.handleRetry(ctx, cancel, msg, bump, index, retryTx, sigs)
+			}(shouldBump, sigIndex, currentTx)
 		}
 
 		// updates the exponential backoff delay up to a maximum limit.
@@ -352,7 +370,7 @@ func (txm *Txm) handleRetry(ctx context.Context, cancel context.CancelFunc, msg 
 			txm.lggr.Errorw("INVARIANT VIOLATION: failed to set signature", "error", err, "id", msg.id)
 			return
 		}
-		txm.lggr.Debugw("tx rebroadcast with bumped fee", "id", msg.id, "retryCount", count, "fee", msg.cfg.BaseComputeUnitPrice, "signatures", sigs.List())
+		txm.lggr.Debugw("tx rebroadcast with bumped fee", "id", msg.id, "sigIndex", count, "fee", msg.cfg.BaseComputeUnitPrice, "signatures", sigs.List())
 
 		// Increment metric to track total number of fee bumps made by the TXM
 		txm.metrics.IncrementFeeBumps(ctx)

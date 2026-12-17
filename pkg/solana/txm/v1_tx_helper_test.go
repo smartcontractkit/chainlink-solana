@@ -1,6 +1,8 @@
 package txm
 
 import (
+	"context"
+	"crypto/ed25519"
 	"math"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
@@ -315,4 +318,67 @@ func TestTxm_Enqueue_V1(t *testing.T) {
 		require.NoError(t, fees.SetComputeUnitLimit(&tx, 1_000))
 		require.ErrorContains(t, txm.Enqueue(ctx, "", &tx, nil, 100), "ComputeBudget instructions are not supported")
 	})
+}
+
+// V1 priority fees are rounded up to whole lamports, so several consecutive bumped prices can produce an
+// identical signed tx. retryTx must not allocate a signature slot for those (it would never be set and
+// AddSignature would fail with ErrSigAlreadyExists), and later bumps must still produce new signatures.
+func TestTxm_RetryTx_V1UnchangedPriorityFee(t *testing.T) {
+	t.Parallel()
+
+	_, priv, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	payer := solanaGo.PublicKeyFromBytes(priv[32:])
+
+	ks := ksmocks.NewSimpleKeystore(t)
+	ks.On("Sign", mock.Anything, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, _ string, data []byte) []byte { return ed25519.Sign(priv, data) },
+		func(_ context.Context, _ string, _ []byte) error { return nil })
+
+	var mu sync.Mutex
+	sent := map[solanaGo.Signature]int{}
+	rw := clientmocks.NewReaderWriter(t)
+	rw.On("SendTx", mock.Anything, mock.Anything).Return(
+		func(_ context.Context, tx *solanaGo.Transaction) solanaGo.Signature {
+			mu.Lock()
+			defer mu.Unlock()
+			sent[tx.Signatures[0]]++
+			return tx.Signatures[0]
+		}, nil)
+
+	lggr, observer := logger.TestObserved(t, zapcore.DebugLevel)
+	txm, err := NewTxm("v1_unchanged_fee", utils.NewStaticLoader[client.ReaderWriter](rw), nil, config.NewDefault(), ks, lggr)
+	require.NoError(t, err)
+
+	v1Tx, err := toV1Tx(*newTransferTx(t, payer))
+	require.NoError(t, err)
+	msg := pendingTx{id: uuid.NewString(), tx: v1Tx, cfg: txmutils.TxConfig{
+		ComputeUnitLimit:     200_000,
+		BaseComputeUnitPrice: 1,
+		ComputeUnitPriceMax:  1_000_000,
+		FeeBumpPeriod:        20 * time.Millisecond,
+		Timeout:              time.Second,
+	}}
+
+	// the first bumps must not change the effective fee, otherwise this test proves nothing
+	first, err := txm.buildTx(t.Context(), msg, 0)
+	require.NoError(t, err)
+	second, err := txm.buildTx(t.Context(), msg, 1)
+	require.NoError(t, err)
+	require.Equal(t, first.Signatures[0], second.Signatures[0])
+
+	require.NoError(t, txm.txs.New(msg))
+	_, _, _, err = txm.sendWithRetry(t.Context(), msg)
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(sent) >= 2 // a later bump advanced past the collapsed fees
+	}, 5*time.Second, 10*time.Millisecond)
+	txm.done.Wait()
+
+	assert.Zero(t, observer.FilterMessageSnippet("error in adding retry transaction").Len(), "duplicate signature must not reach AddSignature")
+	assert.Zero(t, observer.FilterLevelExact(zapcore.ErrorLevel).Len())
+	assert.Zero(t, observer.FilterMessageSnippet("original signature does not match").Len())
 }
