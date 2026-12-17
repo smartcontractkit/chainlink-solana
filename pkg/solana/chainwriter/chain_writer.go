@@ -42,7 +42,7 @@ type SolanaChainWriterService struct {
 	parsed  *solcommoncodec.ParsedTypes
 	encoder types.Encoder
 
-	services.StateMachine
+	services.Service
 }
 
 var (
@@ -76,14 +76,15 @@ type MethodConfig struct {
 	BufferPayloadMethod string `json:"bufferPayloadMethod,omitempty"`
 }
 
-func NewSolanaChainWriterService(logger logger.Logger, client client.MultiClient, txm txm.TxManager, ge fees.Estimator, config ChainWriterConfig) (*SolanaChainWriterService, error) {
+func NewSolanaChainWriterService(lggr logger.Logger, client client.MultiClient, txm txm.TxManager, ge fees.Estimator, config ChainWriterConfig) (*SolanaChainWriterService, error) {
 	w := SolanaChainWriterService{
-		lggr:   logger,
-		client: client,
-		txm:    txm,
-		ge:     ge,
-		config: config,
-		parsed: &solcommoncodec.ParsedTypes{EncoderDefs: map[string]solcommoncodec.Entry{}, DecoderDefs: map[string]solcommoncodec.Entry{}},
+		Service: services.New(ServiceName, lggr),
+		lggr:    logger.Named(lggr, ServiceName),
+		client:  client,
+		txm:     txm,
+		ge:      ge,
+		config:  config,
+		parsed:  &solcommoncodec.ParsedTypes{EncoderDefs: map[string]solcommoncodec.Entry{}, DecoderDefs: map[string]solcommoncodec.Entry{}},
 	}
 
 	if err := w.parsePrograms(config); err != nil {
@@ -630,28 +631,4 @@ func CalculateTxSize(tx *solana.Transaction) (int, error) {
 		return 0, fmt.Errorf("error marshaling transaction: %w", err)
 	}
 	return len(txBytes), nil
-}
-
-func (s *SolanaChainWriterService) Start(_ context.Context) error {
-	return s.StartOnce(ServiceName, func() error {
-		return nil
-	})
-}
-
-func (s *SolanaChainWriterService) Close() error {
-	return s.StopOnce(ServiceName, func() error {
-		return nil
-	})
-}
-
-func (s *SolanaChainWriterService) HealthReport() map[string]error {
-	return map[string]error{s.Name(): s.Healthy()}
-}
-
-func (s *SolanaChainWriterService) Name() string {
-	return s.lggr.Name()
-}
-
-func (s *SolanaChainWriterService) Ready() error {
-	return s.StateMachine.Ready()
 }

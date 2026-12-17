@@ -112,16 +112,11 @@ func New(lggr logger.SugaredLogger, orm ORM, cl RPCClient, cfg config.Config, ch
 
 	lp.processBlocks = lp.processBlocksImpl
 
-	lp.Service, lp.eng = services.Config{
-		Name:  "LogPoller",
-		Start: lp.start,
-		NewSubServices: func(lggr logger.Logger) []services.Service {
-			lp.filters = newFilters(lggr, orm, lp.cpiEventExtractor)
-			loader := NewEncodedLogCollector(cl, lggr, chainID, lp.metrics, lp.cpiEventExtractor, cfg.LogPollerSlotsBatchSize())
-			lp.loader = loader
-			return []services.Service{loader}
-		},
-	}.NewServiceEngine(lggr)
+	lp.Service, lp.eng = services.NewEngine("LogPoller", lggr)
+	lp.eng.OnStart(lp.start)
+	lp.filters = newFilters(lp.eng, orm, lp.cpiEventExtractor)
+	loader := NewEncodedLogCollector(cl, lp.eng, chainID, lp.metrics, lp.cpiEventExtractor, cfg.LogPollerSlotsBatchSize())
+	lp.loader = lp.eng.AddSub(loader)
 	lp.lggr = lp.eng.SugaredLogger
 	lp.replay.status = types.ReplayStatusNoRequest
 
