@@ -58,6 +58,7 @@ func (c *Cache[R]) Name() string {
 	return c.lggr.Name()
 }
 
+// HealthReport implements [services.Service].
 func (c *Cache[R]) HealthReport() map[string]error {
 	return map[string]error{c.Name(): c.Healthy()}
 }

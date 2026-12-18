@@ -76,6 +76,7 @@ type MethodConfig struct {
 	BufferPayloadMethod string `json:"bufferPayloadMethod,omitempty"`
 }
 
+// NewSolanaChainWriterService creates a chain writer service for the given config.
 func NewSolanaChainWriterService(lggr logger.Logger, client client.MultiClient, txm txm.TxManager, ge fees.Estimator, config ChainWriterConfig) (*SolanaChainWriterService, error) {
 	w := SolanaChainWriterService{
 		Service: services.New(ServiceName, lggr),
