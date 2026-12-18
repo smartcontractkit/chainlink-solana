@@ -24,7 +24,7 @@ func NewTransmissionsCache(transmissionsID solana.PublicKey, chainID string, cfg
 	getter := func(ctx context.Context) (Answer, uint64, error) {
 		return GetLatestTransmission(ctx, getReader, transmissionsID, cfg.Commitment())
 	}
-	return &TransmissionsCache{client.NewCache(name, transmissionsID, chainID, cfg, getter, logger.With(lggr, "cache", name))}
+	return &TransmissionsCache{client.NewCache(name, transmissionsID, chainID, cfg, getter, lggr)}
 }
 
 func GetLatestTransmission(ctx context.Context, getReader GetAccountReader, account solana.PublicKey, commitment rpc.CommitmentType) (Answer, uint64, error) {

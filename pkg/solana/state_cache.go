@@ -31,7 +31,7 @@ func NewStateCache(stateID solana.PublicKey, chainID string, cfg config.Config, 
 	getter := func(ctx context.Context) (State, uint64, error) {
 		return GetState(ctx, getReader, stateID, cfg.Commitment())
 	}
-	return &StateCache{client.NewCache(name, stateID, chainID, cfg, getter, logger.With(lggr, "cache", name))}
+	return &StateCache{client.NewCache(name, stateID, chainID, cfg, getter, lggr)}
 }
 
 func GetState(ctx context.Context, getReader GetAccountReader, account solana.PublicKey, commitment rpc.CommitmentType) (State, uint64, error) {

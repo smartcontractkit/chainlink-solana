@@ -51,7 +51,7 @@ var _ relaytypes.SolanaService = &Relayer{}
 
 type Relayer struct {
 	relaytypes.UnimplementedRelayer
-	services.StateMachine
+	services.Service
 	lggr   logger.Logger
 	chain  Chain
 	stopCh services.StopChan
@@ -60,44 +60,43 @@ type Relayer struct {
 
 // Note: constructed in core
 func NewRelayer(lggr logger.Logger, chain Chain, addressLister AddressLister) *Relayer {
-	return &Relayer{
-		lggr:   logger.Named(lggr, "Relayer"),
-		chain:  chain,
-		stopCh: make(services.StopChan),
+	svc, eng := services.NewEngine("Relayer", lggr)
+	r := &Relayer{
+		Service: svc,
+		lggr:    logger.Named(lggr, "Relayer"),
+		chain:   chain,
+		stopCh:  make(services.StopChan),
 		solanaService: solanaService{
 			addressLister: addressLister,
 			chain:         chain,
 			logger:        lggr,
 		},
 	}
+	eng.OnStart(r.start)
+	eng.OnClose(r.close)
+	return r
 }
 
-func (r *Relayer) Name() string {
-	return r.lggr.Name()
+// Name implements [relaytypes.Relayer].
+func (r *Relayer) Name() string { return r.Service.Name() }
+
+// Start implements [relaytypes.Relayer].
+func (r *Relayer) Start(ctx context.Context) error { return r.Service.Start(ctx) }
+
+// Close implements [relaytypes.Relayer].
+func (r *Relayer) Close() error { return r.Service.Close() }
+
+func (r *Relayer) start(ctx context.Context) error {
+	// No subservices started on relay start, but when the first job is started
+	if r.chain == nil {
+		return errors.New("Solana unavailable")
+	}
+	return r.chain.Start(ctx)
 }
 
-// Start starts the relayer respecting the given context.
-func (r *Relayer) Start(ctx context.Context) error {
-	return r.StartOnce("SolanaRelayer", func() error {
-		// No subservices started on relay start, but when the first job is started
-		if r.chain == nil {
-			return errors.New("Solana unavailable")
-		}
-		err := r.chain.Start(ctx)
-		if err != nil {
-			return err
-		}
-
-		return nil
-	})
-}
-
-// Close will close all open subservices
-func (r *Relayer) Close() error {
-	return r.StopOnce("SolanaRelayer", func() error {
-		close(r.stopCh)
-		return r.chain.Close()
-	})
+func (r *Relayer) close() error {
+	close(r.stopCh)
+	return r.chain.Close()
 }
 
 func (r *Relayer) Ready() error {
@@ -215,7 +214,7 @@ func (r *Relayer) NewMedianProvider(ctx context.Context, rargs relaytypes.RelayA
 	cfg := configWatcher.chain.Config()
 	getReader := func() (client.AccountReader, error) { return configWatcher.chain.Reader() }
 	transmissionsCache := NewTransmissionsCache(transmissionsID, relayConfig.ChainID, cfg, getReader, r.lggr)
-	return &medianProvider{
+	p := &medianProvider{
 		configProvider:     configWatcher,
 		transmissionsCache: transmissionsCache,
 		reportCodec:        ReportCodec{},
@@ -234,7 +233,9 @@ func (r *Relayer) NewMedianProvider(ctx context.Context, rargs relaytypes.RelayA
 			lggr:               r.lggr,
 			txManager:          configWatcher.chain.TxManager(),
 		},
-	}, nil
+	}
+	configWatcher.eng.AddSub(p.transmissionsCache)
+	return p, nil
 }
 
 func (r *Relayer) NewFunctionsProvider(ctx context.Context, rargs relaytypes.RelayArgs, pargs relaytypes.PluginArgs) (relaytypes.FunctionsProvider, error) {
@@ -248,7 +249,8 @@ func (r *Relayer) NewAutomationProvider(ctx context.Context, rargs relaytypes.Re
 var _ relaytypes.ConfigProvider = &configProvider{}
 
 type configProvider struct {
-	services.StateMachine
+	services.Service
+	eng                                *services.Engine
 	chainID                            string
 	programID, storeProgramID, stateID solana.PublicKey
 	stateCache                         *StateCache
@@ -258,6 +260,7 @@ type configProvider struct {
 }
 
 func newConfigProvider(_ context.Context, lggr logger.Logger, chain Chain, args relaytypes.RelayArgs) (*configProvider, error) {
+	svc, eng := services.NewEngine("ConfigProvider", lggr)
 	lggr = logger.Named(lggr, "ConfigProvider")
 	var relayConfig RelayConfig
 	err := json.Unmarshal(args.RelayConfig, &relayConfig)
@@ -283,7 +286,9 @@ func newConfigProvider(_ context.Context, lggr logger.Logger, chain Chain, args 
 
 	getAccountReader := func() (client.AccountReader, error) { return chain.Reader() }
 	stateCache := NewStateCache(stateID, relayConfig.ChainID, chain.Config(), getAccountReader, lggr)
-	return &configProvider{
+	cp := &configProvider{
+		Service:                svc,
+		eng:                    eng,
 		chainID:                relayConfig.ChainID,
 		stateID:                stateID,
 		programID:              programID,
@@ -292,27 +297,9 @@ func newConfigProvider(_ context.Context, lggr logger.Logger, chain Chain, args 
 		offchainConfigDigester: offchainConfigDigester,
 		configTracker:          &ConfigTracker{stateCache: stateCache, getReader: chain.Reader},
 		chain:                  chain,
-	}, nil
-}
-
-func (c *configProvider) Name() string {
-	return c.stateCache.Name()
-}
-
-func (c *configProvider) Start(ctx context.Context) error {
-	return c.StartOnce("SolanaConfigProvider", func() error {
-		return c.stateCache.Start(ctx)
-	})
-}
-
-func (c *configProvider) Close() error {
-	return c.StopOnce("SolanaConfigProvider", func() error {
-		return c.stateCache.Close()
-	})
-}
-
-func (c *configProvider) HealthReport() map[string]error {
-	return map[string]error{c.Name(): c.Healthy()}
+	}
+	eng.AddSub(cp.stateCache)
+	return cp, nil
 }
 
 func (c *configProvider) OffchainConfigDigester() types.OffchainConfigDigester {
@@ -331,30 +318,6 @@ type medianProvider struct {
 	reportCodec        median.ReportCodec
 	contract           median.MedianContract
 	transmitter        types.ContractTransmitter
-}
-
-func (p *medianProvider) Name() string {
-	return p.stateCache.Name()
-}
-
-// start both cache services
-func (p *medianProvider) Start(ctx context.Context) error {
-	return p.StartOnce("SolanaMedianProvider", func() error {
-		if err := p.configProvider.stateCache.Start(ctx); err != nil {
-			return err
-		}
-		return p.transmissionsCache.Start(ctx)
-	})
-}
-
-// close both cache services
-func (p *medianProvider) Close() error {
-	return p.StopOnce("SolanaMedianProvider", func() error {
-		if err := p.configProvider.stateCache.Close(); err != nil {
-			return err
-		}
-		return p.transmissionsCache.Close()
-	})
 }
 
 func (p *medianProvider) ContractTransmitter() types.ContractTransmitter {
