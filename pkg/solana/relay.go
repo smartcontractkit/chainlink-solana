@@ -52,9 +52,8 @@ var _ relaytypes.SolanaService = &Relayer{}
 type Relayer struct {
 	relaytypes.UnimplementedRelayer
 	services.Service
-	lggr   logger.Logger
-	chain  Chain
-	stopCh services.StopChan
+	lggr  logger.Logger
+	chain Chain
 	solanaService
 }
 
@@ -65,15 +64,19 @@ func NewRelayer(lggr logger.Logger, chain Chain, addressLister AddressLister) *R
 		Service: svc,
 		lggr:    logger.Named(lggr, "Relayer"),
 		chain:   chain,
-		stopCh:  make(services.StopChan),
 		solanaService: solanaService{
 			addressLister: addressLister,
 			chain:         chain,
 			logger:        lggr,
 		},
 	}
-	eng.OnStart(r.start)
-	eng.OnClose(r.close)
+	eng.AddSubServices(chain)
+	eng.OnStart(func(context.Context) error {
+		if r.chain == nil {
+			return errors.New("Solana unavailable")
+		}
+		return nil
+	})
 	return r
 }
 
@@ -86,30 +89,14 @@ func (r *Relayer) Start(ctx context.Context) error { return r.Service.Start(ctx)
 // Close implements [relaytypes.Relayer].
 func (r *Relayer) Close() error { return r.Service.Close() }
 
-func (r *Relayer) start(ctx context.Context) error {
-	// No subservices started on relay start, but when the first job is started
-	if r.chain == nil {
-		return errors.New("Solana unavailable")
-	}
-	return r.chain.Start(ctx)
-}
-
-func (r *Relayer) close() error {
-	close(r.stopCh)
-	return r.chain.Close()
-}
+// HealthReport implements [relaytypes.Relayer].
+func (r *Relayer) HealthReport() map[string]error { return r.Service.HealthReport() }
 
 func (r *Relayer) Ready() error {
 	return r.chain.Ready()
 }
 
 func (r *Relayer) Healthy() error { return nil }
-
-func (r *Relayer) HealthReport() map[string]error {
-	hp := map[string]error{r.Name(): r.Healthy()}
-	services.CopyHealth(hp, r.chain.HealthReport())
-	return hp
-}
 
 func (r *Relayer) LatestHead(ctx context.Context) (relaytypes.Head, error) {
 	return r.chain.LatestHead(ctx)
