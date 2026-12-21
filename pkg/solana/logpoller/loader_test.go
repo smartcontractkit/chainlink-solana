@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -291,6 +292,80 @@ func TestEncodedLogCollector_Backfill_DoesNotBlockOnRPCError(t *testing.T) {
 	case <-testCtx.Done():
 		t.Fatalf("BackfillForAddresses blocked: results channel did not close after RPC error (ctx err=%v)", testCtx.Err())
 	}
+}
+
+// The backfill range [20, 30] is many signature pages below the newest slot.
+// The collector must fetch only the blocks in that range, not every block down from the newest page.
+func TestEncodedLogCollector_Backfill_RangeBelowNewestPage(t *testing.T) {
+	t.Parallel()
+
+	client := mocks.NewRPCClient(t)
+
+	metrics, err := logpoller.NewSolLpMetrics("test-chain-id")
+	require.NoError(t, err)
+
+	collector := logpoller.NewEncodedLogCollector(client, logger.Test(t), "test-chain-id", metrics, nil, 10)
+	require.NoError(t, collector.Start(t.Context()))
+	t.Cleanup(func() { require.NoError(t, collector.Close()) })
+
+	address, err := solana.PublicKeyFromBase58("J1zQwrBNBngz26jRPNWsUSZMHJwBwpkoDitXRV95LdK4")
+	require.NoError(t, err)
+
+	// One signature per slot from 100 down to 1, served 10 per page, newest first.
+	const pageSize = 10
+	chain := make([]*rpc.TransactionSignature, 0, 100)
+	for slot := uint64(100); slot >= 1; slot-- {
+		var sig solana.Signature
+		sig[0], sig[1] = byte(slot), byte(slot>>8)
+		chain = append(chain, &rpc.TransactionSignature{Slot: slot, Signature: sig})
+	}
+	client.EXPECT().
+		GetSignaturesForAddressWithOpts(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ solana.PublicKey, opts *rpc.GetSignaturesForAddressOpts) ([]*rpc.TransactionSignature, error) {
+			// Like the real RPC: start after opts.Before, or at the newest signature.
+			start := 0
+			if !opts.Before.IsZero() {
+				start = slices.IndexFunc(chain, func(s *rpc.TransactionSignature) bool { return s.Signature == opts.Before }) + 1
+			}
+			return chain[start:min(start+pageSize, len(chain))], nil
+		})
+
+	// Record each block fetch. Without the upper bound fix, this holds slots 20 to 90.
+	var mu sync.Mutex
+	var fetched []uint64
+	client.EXPECT().
+		GetBlockWithOpts(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, slot uint64, _ *rpc.GetBlockOpts) (*rpc.GetBlockResult, error) {
+			mu.Lock()
+			fetched = append(fetched, slot)
+			mu.Unlock()
+			height := slot - 1
+			blockTime := solana.UnixTimeSeconds(0)
+			return &rpc.GetBlockResult{BlockHeight: &height, BlockTime: &blockTime}, nil
+		})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	results, cleanUp, err := collector.BackfillForAddresses(ctx, []types.PublicKey{types.PublicKey(address)}, 20, 30)
+	require.NoError(t, err)
+	defer cleanUp()
+
+	var delivered []uint64
+	for block := range results {
+		require.False(t, block.Aborted)
+		delivered = append(delivered, block.SlotNumber)
+	}
+	require.NoError(t, ctx.Err())
+
+	var want []uint64
+	for slot := uint64(20); slot <= 30; slot++ {
+		want = append(want, slot)
+	}
+	require.Equal(t, want, delivered)
+	mu.Lock()
+	defer mu.Unlock()
+	slices.Sort(fetched)
+	require.Equal(t, want, fetched)
 }
 
 type slotUnsync struct {
