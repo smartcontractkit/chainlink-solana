@@ -1,6 +1,7 @@
 package txm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -234,13 +235,6 @@ func (txm *Txm) buildTx(ctx context.Context, msg pendingTx, retryCount int) (sol
 	// work with a copy
 	newTx := utils.DeepCopyTx(msg.tx)
 
-	// Set compute unit limit if specified
-	if msg.cfg.ComputeUnitLimit != 0 {
-		if err := fees.SetComputeUnitLimit(&newTx, fees.ComputeUnitLimit(msg.cfg.ComputeUnitLimit)); err != nil {
-			return solanaGo.Transaction{}, fmt.Errorf("failed to add compute unit limit instruction: %w", err)
-		}
-	}
-
 	// Set compute unit price (fee)
 	fee := fees.ComputeUnitPrice(
 		fees.CalculateFee(
@@ -249,7 +243,8 @@ func (txm *Txm) buildTx(ctx context.Context, msg pendingTx, retryCount int) (sol
 			msg.cfg.ComputeUnitPriceMin,
 			uint(retryCount), //nolint:gosec // reasonable number of bumps should never cause overflow
 		))
-	if err := fees.SetComputeUnitPrice(&newTx, fee); err != nil {
+
+	if err := applyComputeBudget(&newTx, msg.cfg.ComputeUnitLimit, fee); err != nil {
 		return solanaGo.Transaction{}, err
 	}
 
@@ -285,7 +280,14 @@ func (txm *Txm) retryTx(ctx context.Context, cancel context.CancelFunc, msg pend
 
 	deltaT := 1 // initial delay in ms
 	tick := time.After(0)
-	bumpCount := 0
+	bumpCount := 0 // fee-attempt counter passed to buildTx
+	sigIndex := 0  // index of the latest distinct signature in sigs; only advances when a bump changes the signed tx
+	lastMsgBytes, err := currentTx.Message.MarshalBinary()
+	if err != nil {
+		cancel()
+		txm.lggr.Errorw("failed to marshal initial tx message", "error", err, "id", msg.id)
+		return
+	}
 	bumpTime := time.Now()
 	var wg sync.WaitGroup
 
@@ -303,28 +305,38 @@ func (txm *Txm) retryTx(ctx context.Context, cancel context.CancelFunc, msg pend
 				bumpCount++
 				bumpTime = time.Now()
 				// Build new transaction with bumped fee and replace current tx
-				var err error
-				currentTx, err = txm.buildTx(ctx, msg, bumpCount)
+				bumpedTx, err := txm.buildTx(ctx, msg, bumpCount)
 				if err != nil {
 					// Exit if unable to build transaction for retrying
 					txm.lggr.Errorw("failed to build bumped retry tx", "error", err, "id", msg.id)
 					return
 				}
-				// allocates space for new signature that will be introduced in handleRetry if needs bumping.
-				index := sigs.Allocate()
-				if index != bumpCount {
-					txm.lggr.Errorw("invariant violation: index does not match bumpCount", "index", index, "bumpCount", bumpCount)
+				currentTx = bumpedTx
+				bumpedMsgBytes, err := currentTx.Message.MarshalBinary()
+				if err != nil {
+					txm.lggr.Errorw("failed to marshal bumped retry tx message", "error", err, "id", msg.id)
 					return
+				}
+				// The bumped fee may not change the signed message (e.g. V1 priority fees are rounded to whole lamports,
+				// or the price is clamped to the max). An identical message has an identical signature, so treat it as a
+				// plain rebroadcast instead of allocating a signature slot that would never be set.
+				if bytes.Equal(bumpedMsgBytes, lastMsgBytes) {
+					shouldBump = false
+					txm.lggr.Debugw("bumped fee did not change the transaction, rebroadcasting without new signature", "id", msg.id, "bumpCount", bumpCount)
+				} else {
+					// allocates space for new signature that will be introduced in handleRetry if needs bumping.
+					sigIndex = sigs.Allocate()
+					lastMsgBytes = bumpedMsgBytes
 				}
 			}
 
 			// Start a goroutine to handle the retry attempt
 			// takes currentTx and rebroadcast. If needs bumping it will new signature to already allocated space in txmutils.SignatureList.
 			wg.Add(1)
-			go func(bump bool, count int, retryTx solanaGo.Transaction) {
+			go func(bump bool, index int, retryTx solanaGo.Transaction) {
 				defer wg.Done()
-				txm.handleRetry(ctx, cancel, msg, bump, count, retryTx, sigs)
-			}(shouldBump, bumpCount, currentTx)
+				txm.handleRetry(ctx, cancel, msg, bump, index, retryTx, sigs)
+			}(shouldBump, sigIndex, currentTx)
 		}
 
 		// updates the exponential backoff delay up to a maximum limit.
@@ -358,7 +370,7 @@ func (txm *Txm) handleRetry(ctx context.Context, cancel context.CancelFunc, msg 
 			txm.lggr.Errorw("INVARIANT VIOLATION: failed to set signature", "error", err, "id", msg.id)
 			return
 		}
-		txm.lggr.Debugw("tx rebroadcast with bumped fee", "id", msg.id, "retryCount", count, "fee", msg.cfg.BaseComputeUnitPrice, "signatures", sigs.List())
+		txm.lggr.Debugw("tx rebroadcast with bumped fee", "id", msg.id, "sigIndex", count, "fee", msg.cfg.BaseComputeUnitPrice, "signatures", sigs.List())
 
 		// Increment metric to track total number of fee bumps made by the TXM
 		txm.metrics.IncrementFeeBumps(ctx)
@@ -733,6 +745,20 @@ func (txm *Txm) Enqueue(ctx context.Context, accountID string, tx *solanaGo.Tran
 		return errors.New("error in soltxm.Enqueue: tx is nil pointer")
 	}
 
+	if isV1Tx(tx) {
+		if err := validateV1Tx(*tx); err != nil {
+			return fmt.Errorf("error in soltxm.Enqueue: %w", err)
+		}
+	}
+
+	if err := validateTxSize(*tx); err != nil {
+		return fmt.Errorf("error in soltxm.Enqueue: %w", err)
+	}
+
+	return txm.enqueue(ctx, accountID, *tx, txID, txLastValidBlockHeight, txCfgs...)
+}
+
+func (txm *Txm) enqueue(ctx context.Context, accountID string, tx solanaGo.Transaction, txID *string, txLastValidBlockHeight uint64, txCfgs ...txmutils.SetTxConfig) error {
 	// Use transaction ID provided by caller if set
 	id := uuid.NewString()
 	if txID != nil && *txID != "" {
@@ -767,7 +793,7 @@ func (txm *Txm) Enqueue(ctx context.Context, accountID string, tx *solanaGo.Tran
 
 	msg := pendingTx{
 		id:                   id,
-		tx:                   *tx,
+		tx:                   tx,
 		cfg:                  cfg,
 		lastValidBlockHeight: txLastValidBlockHeight,
 	}
@@ -975,10 +1001,11 @@ func (txm *Txm) GetTransactionSig(transactionID string) (solanaGo.Signature, err
 func (txm *Txm) EstimateComputeUnitLimit(ctx context.Context, tx *solanaGo.Transaction, id string) (uint32, error) {
 	txCopy := utils.DeepCopyTx(*tx)
 
-	// Set max compute unit limit when simulating a transaction to avoid getting an error for exceeding the default 200k compute unit limit
-	if computeUnitLimitErr := fees.SetComputeUnitLimit(&txCopy, fees.ComputeUnitLimit(MaxComputeUnitLimit)); computeUnitLimitErr != nil {
-		txm.lggr.Errorw("failed to set compute unit limit when simulating tx", "error", computeUnitLimitErr)
-		return 0, computeUnitLimitErr
+	// Set max compute budget when simulating so the estimate is not capped by runtime defaults
+	// (legacy: 200k CU; v1: unset CU limit and loaded-accounts data-size limit are both 0).
+	if simBudgetErr := prepareTxForSimulation(&txCopy); simBudgetErr != nil {
+		txm.lggr.Errorw("failed to set compute budget when simulating tx", "error", simBudgetErr)
+		return 0, simBudgetErr
 	}
 
 	// Sign and set signature in tx copy for simulation
