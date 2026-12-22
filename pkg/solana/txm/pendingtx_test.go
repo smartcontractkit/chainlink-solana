@@ -1571,3 +1571,67 @@ func TestPendingTxContext_GetReorgTx(t *testing.T) {
 		require.ErrorIs(t, err, ErrTransactionNotFound)
 	})
 }
+
+func TestPendingTxContext_RevertToBroadcasted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("confirmed tx keeps signatures and returns to broadcasted", func(t *testing.T) {
+		t.Parallel()
+		txs := newPendingTxContext()
+		oldCancelled := false
+		oldCancel := context.CancelFunc(func() { oldCancelled = true })
+		id := uuid.NewString()
+		sig1, sig2 := randomSignature(t), randomSignature(t)
+		msg := pendingTx{id: id}
+		addBroadcastedTxWithSigAndCancel(t, txs, msg, sig1, oldCancel)
+		require.NoError(t, txs.AddSignature(oldCancel, id, sig2))
+		_, err := txs.OnConfirmed(t.Context(), sig1)
+		require.NoError(t, err)
+
+		newCancel := context.CancelFunc(func() {})
+		tx, err := txs.RevertToBroadcasted(newCancel, id)
+		require.NoError(t, err)
+		require.Equal(t, utils.Broadcasted, tx.state)
+		require.ElementsMatch(t, []solana.Signature{sig1, sig2}, tx.signatures)
+		require.True(t, oldCancelled) // cancelled when confirmed
+
+		// signatures still tracked, in Broadcasted state, no further reorg
+		for _, s := range []solana.Signature{sig1, sig2} {
+			info, exists := txs.sigToTxInfo[s]
+			require.True(t, exists)
+			require.Equal(t, utils.Broadcasted, info.state)
+			_, reorged := txs.IsTxReorged(s, utils.NotFound)
+			require.False(t, reorged)
+		}
+		_, inConfirmed := txs.confirmedTxs[id]
+		require.False(t, inConfirmed)
+		require.Equal(t, utils.Broadcasted, txs.broadcastedProcessedTxs[id].state)
+
+		// already broadcasted
+		_, err = txs.RevertToBroadcasted(newCancel, id)
+		require.ErrorIs(t, err, ErrAlreadyInExpectedState)
+	})
+
+	t.Run("processed tx cancels prior retry loop", func(t *testing.T) {
+		t.Parallel()
+		txs := newPendingTxContext()
+		cancelled := false
+		id := uuid.NewString()
+		sig := randomSignature(t)
+		addBroadcastedTxWithSigAndCancel(t, txs, pendingTx{id: id}, sig, func() { cancelled = true })
+		_, err := txs.OnProcessed(sig)
+		require.NoError(t, err)
+
+		_, err = txs.RevertToBroadcasted(func() {}, id)
+		require.NoError(t, err)
+		require.True(t, cancelled)
+		require.Equal(t, utils.Broadcasted, txs.sigToTxInfo[sig].state)
+	})
+
+	t.Run("unknown tx", func(t *testing.T) {
+		t.Parallel()
+		txs := newPendingTxContext()
+		_, err := txs.RevertToBroadcasted(func() {}, uuid.NewString())
+		require.ErrorIs(t, err, ErrTransactionNotFound)
+	})
+}
