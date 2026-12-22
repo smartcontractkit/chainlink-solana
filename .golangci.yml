@@ -140,6 +140,7 @@ linters:
         - (github.com/smartcontractkit/chainlink-common/pkg/logger.SugaredLogger).Criticalw
         - (github.com/smartcontractkit/chainlink-common/pkg/logger.SugaredLogger).With
   exclusions:
+    generated: lax
     rules:
       - path: test
         text: "^G404:"
