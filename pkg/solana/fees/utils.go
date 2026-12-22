@@ -2,6 +2,8 @@ package fees
 
 import (
 	"fmt"
+	"math"
+	"math/bits"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
@@ -115,5 +117,11 @@ func parsePriceFromTransactionV1(baseTx *solana.Transaction) ComputeUnitPrice {
 		return ComputeUnitPrice(0)
 	}
 
-	return ComputeUnitPrice(*priorityFee * 1_000_000 / uint64(*computeUnitLimit))
+	hi, lo := bits.Mul64(*priorityFee, 1_000_000)
+	limit := uint64(*computeUnitLimit)
+	if hi >= limit {
+		return ComputeUnitPrice(math.MaxUint64)
+	}
+	q, _ := bits.Div64(hi, lo, limit)
+	return ComputeUnitPrice(q)
 }
