@@ -51,28 +51,16 @@ func NewEncodedLogCollector(client RPCClient, lggr logger.Logger, chainID string
 		slotsBatchSize: int(slotsBatchSize), // G115: integer overflow conversion int64 -> int
 	}
 
-	c.Service, c.engine = services.Config{
-		Name: "EncodedLogCollector",
-		NewSubServices: func(lggr logger.Logger) []services.Service {
-			c.workers = worker.NewGroup(worker.DefaultWorkerCount, logger.Sugared(lggr))
-
-			return []services.Service{c.workers}
-		},
-	}.NewServiceEngine(lggr)
+	c.Service, c.engine = services.NewEngine("EncodedLogCollector", lggr)
+	c.workers = c.engine.AddSub(worker.NewGroup(worker.DefaultWorkerCount, logger.Sugared(c.engine)))
 	c.lggr = c.engine
 
 	return c
 }
 
 func (c *EncodedLogCollector) WithMaxGroupRetryCount(cc uint8) *EncodedLogCollector {
-	c.Service, c.engine = services.Config{
-		Name: "EncodedLogCollector",
-		NewSubServices: func(lggr logger.Logger) []services.Service {
-			c.workers = worker.NewGroup(worker.DefaultWorkerCount, logger.Sugared(lggr)).WithMaxRetryCount(cc)
-
-			return []services.Service{c.workers}
-		},
-	}.NewServiceEngine(c.lggr)
+	c.Service, c.engine = services.NewEngine("EncodedLogCollector", c.lggr)
+	c.workers = c.engine.AddSub(worker.NewGroup(worker.DefaultWorkerCount, logger.Sugared(c.engine)).WithMaxRetryCount(cc))
 	return c
 }
 

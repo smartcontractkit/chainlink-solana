@@ -119,11 +119,9 @@ func NewGroup(workers int, lggr logger.SugaredLogger) *Group {
 		retryMap:      make(map[string]retryableJob),
 	}
 
-	g.Service, g.engine = services.Config{
-		Name:  "WorkerGroup",
-		Start: g.start,
-		Close: g.close,
-	}.NewServiceEngine(lggr)
+	g.Service, g.engine = services.NewEngine("WorkerGroup", lggr)
+	g.engine.OnStart(g.start)
+	g.engine.OnClose(g.close)
 
 	for idx := range workers {
 		g.workers <- &worker{

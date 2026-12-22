@@ -112,36 +112,34 @@ func NewHistoryMonitor(lggr logger.Logger, chainID string, period time.Duration,
 		m.values[n.Name] = historyValues{}
 	}
 
-	m.Service, m.engine = services.Config{
-		Name: "HistoryMonitor",
-		Start: func(context.Context) error {
-			m.registration, err = meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
-				m.observe(observer)
-				return nil
-			}, slotGauge, lastSuccessGauge)
-			if err != nil {
-				return fmt.Errorf("register history monitor callback: %w", err)
-			}
+	m.Service, m.engine = services.NewEngine("HistoryMonitor", lggr)
+	m.engine.OnStart(func(context.Context) error {
+		m.registration, err = meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+			m.observe(observer)
+			return nil
+		}, slotGauge, lastSuccessGauge)
+		if err != nil {
+			return fmt.Errorf("register history monitor callback: %w", err)
+		}
 
-			for _, n := range m.nodes {
-				promRPCHistoryLastSuccess.WithLabelValues(chainID, n.name).Set(0)
-				m.engine.GoTick(services.NewTicker(period), func(ctx context.Context) {
-					m.measureNode(ctx, n)
-				})
-			}
-			return nil
-		},
-		Close: func() error {
-			for _, n := range m.nodes {
-				promRPCFirstAvailableSlot.DeleteLabelValues(m.chainID, n.name)
-				promRPCHistoryLastSuccess.DeleteLabelValues(m.chainID, n.name)
-			}
-			if err := m.registration.Unregister(); err != nil {
-				return fmt.Errorf("unregister history monitor callback: %w", err)
-			}
-			return nil
-		},
-	}.NewServiceEngine(lggr)
+		for _, n := range m.nodes {
+			promRPCHistoryLastSuccess.WithLabelValues(chainID, n.name).Set(0)
+			m.engine.GoTick(services.NewTicker(period), func(ctx context.Context) {
+				m.measureNode(ctx, n)
+			})
+		}
+		return nil
+	})
+	m.engine.OnClose(func() error {
+		for _, n := range m.nodes {
+			promRPCFirstAvailableSlot.DeleteLabelValues(m.chainID, n.name)
+			promRPCHistoryLastSuccess.DeleteLabelValues(m.chainID, n.name)
+		}
+		if err := m.registration.Unregister(); err != nil {
+			return fmt.Errorf("unregister history monitor callback: %w", err)
+		}
+		return nil
+	})
 
 	return m, nil
 }

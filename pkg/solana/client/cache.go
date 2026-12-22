@@ -43,6 +43,7 @@ type Cache[R any] struct {
 }
 
 func NewCache[R any](metricName string, account solana.PublicKey, chainID string, cfg config.Config, getFunc CacheGetter[R], lggr logger.Logger) *Cache[R] {
+	lggr = logger.With(logger.Named(lggr, "Cache."+metricName), "cache", metricName)
 	return &Cache[R]{
 		metricName: metricName,
 		Account:    account,
@@ -55,6 +56,11 @@ func NewCache[R any](metricName string, account solana.PublicKey, chainID string
 
 func (c *Cache[R]) Name() string {
 	return c.lggr.Name()
+}
+
+// HealthReport implements [services.Service].
+func (c *Cache[R]) HealthReport() map[string]error {
+	return map[string]error{c.Name(): c.Healthy()}
 }
 
 // Start polling
