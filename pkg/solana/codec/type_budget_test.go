@@ -125,7 +125,7 @@ func TestTypeBudget(t *testing.T) {
 
 	// listing the types bottom up as root fields builds each one from an already
 	// built type, so the recursion stays shallow while the types get deep
-	var bottomUp []testField
+	bottomUp := make([]testField, 0, 2000)
 	for i := range 2000 {
 		bottomUp = append(bottomUp, testField{fmt.Sprintf("f%d", i), fmt.Sprintf("L%d", i)})
 	}
