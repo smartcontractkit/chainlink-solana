@@ -5,6 +5,8 @@ import (
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
+
+	"github.com/smartcontractkit/chainlink-solana/pkg/solana/client"
 )
 
 // returns new fee based on number of times bumped
@@ -50,13 +52,11 @@ func ParseBlock(res *rpc.GetBlockResult) (out BlockData, err error) {
 		if tx.Meta == nil {
 			continue
 		}
-		baseTx, getTxErr := tx.GetTransaction()
+		decoded, getTxErr := client.DecodeTransactionWithMeta(tx)
 		if getTxErr != nil {
-			// exit on GetTransaction error
-			// if this occurs, solana-go was unable to parse a transaction
-			// further investigation is required to determine if there is incompatibility
-			return out, fmt.Errorf("failed to GetTransaction (blockhash: %s): %w", res.Blockhash, getTxErr)
+			return out, fmt.Errorf("failed to decode transaction (blockhash: %s): %w", res.Blockhash, getTxErr)
 		}
+		baseTx := decoded.Transaction
 		if baseTx == nil {
 			continue
 		}

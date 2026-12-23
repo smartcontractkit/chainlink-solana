@@ -10,6 +10,7 @@ import (
 	"github.com/smartcontractkit/libocr/offchainreporting2/types"
 
 	"github.com/smartcontractkit/chainlink-solana/pkg/solana"
+	"github.com/smartcontractkit/chainlink-solana/pkg/solana/client"
 	"github.com/smartcontractkit/chainlink-solana/pkg/solana/fees"
 )
 
@@ -71,12 +72,12 @@ func ParseTxResult(txResult *rpc.GetTransactionResult, programAddr solanaGo.Publ
 	}
 
 	// get original tx
-	tx, err := txResult.Transaction.GetTransaction()
+	decoded, err := client.DecodeTransactionResult(txResult)
 	if err != nil {
 		return TxDetails{}, fmt.Errorf("GetTransaction: %w", err)
 	}
 
-	details, err := ParseTx(tx, programAddr)
+	details, err := ParseTx(decoded.Transaction, programAddr)
 	if err != nil {
 		return TxDetails{}, fmt.Errorf("ParseTx: %w", err)
 	}

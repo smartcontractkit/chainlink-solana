@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
 	commonMonitoring "github.com/smartcontractkit/chainlink-common/pkg/monitoring"
 
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/config"
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/types"
+	"github.com/smartcontractkit/chainlink-solana/pkg/solana/client"
 )
 
 func NewTxDetailsSourceFactory(client ChainReader, log commonMonitoring.Logger) commonMonitoring.SourceFactory {
@@ -61,7 +63,12 @@ func (s *txDetailsSource) Fetch(ctx context.Context) (interface{}, error) {
 		}
 
 		// potential improvement: worker pool - how many GetTransaction requests in a row?
-		tx, err := s.source.client.GetTransaction(ctx, sig.Signature, &rpc.GetTransactionOpts{Commitment: "confirmed"})
+		version := client.MaxSupportTransactionVersion
+		tx, err := s.source.client.GetTransaction(ctx, sig.Signature, &rpc.GetTransactionOpts{
+			Commitment:                     rpc.CommitmentConfirmed,
+			Encoding:                       solana.EncodingBase64,
+			MaxSupportedTransactionVersion: &version,
+		})
 		if err != nil {
 			return nil, err
 		}

@@ -34,7 +34,7 @@ var ErrInvalidSignatures = errors.New("transaction has invalid or missing signat
 
 // MaxSupportTransactionVersion defines max transaction version to return in responses.
 // If the requested block contains a transaction with a higher version, an error will be returned.
-const MaxSupportTransactionVersion = uint64(1) // (legacy + v0 + v1)
+const MaxSupportTransactionVersion = uint64(2) // (legacy + v0 + v1 + v2)
 
 // HeadMetadataGetBlockOpts returns options for getBlock that omit transaction bodies and rewards,
 // leaving only metadata (e.g. blockhash, block height, block time) for head reporting.

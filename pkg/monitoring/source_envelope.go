@@ -17,6 +17,7 @@ import (
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/config"
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/event"
 	pkgSolana "github.com/smartcontractkit/chainlink-solana/pkg/solana"
+	"github.com/smartcontractkit/chainlink-solana/pkg/solana/client"
 )
 
 func NewEnvelopeSourceFactory(
@@ -186,6 +187,7 @@ func (s *envelopeSource) getJuelsPerLamport(ctx context.Context) (*big.Int, erro
 		s.log.Warnw("no transactions found, falling back to cached value - history may have been pruned (cached_value=0 indicates pruned txs encountered on startup)", "state_account", s.feedConfig.StateAccountBase58, "cached_value", val)
 		return new(big.Int).SetUint64(val), nil
 	}
+	version := client.MaxSupportTransactionVersion
 	for _, txSig := range txSigs {
 		if txSig.Err != nil {
 			// We're not interested in failed transactions.
@@ -195,8 +197,9 @@ func (s *envelopeSource) getJuelsPerLamport(ctx context.Context) (*big.Int, erro
 			ctx,
 			txSig.Signature,
 			&rpc.GetTransactionOpts{
-				Commitment: rpc.CommitmentConfirmed,
-				Encoding:   solana.EncodingBase64,
+				Commitment:                     rpc.CommitmentConfirmed,
+				Encoding:                       solana.EncodingBase64,
+				MaxSupportedTransactionVersion: &version,
 			},
 		)
 		if err != nil {

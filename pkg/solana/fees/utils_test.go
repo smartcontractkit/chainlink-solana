@@ -1,6 +1,7 @@
 package fees
 
 import (
+	"encoding/base64"
 	"fmt"
 	"testing"
 
@@ -89,4 +90,22 @@ func TestParseTxes(t *testing.T) {
 	expPrice1 := ComputeUnitPrice(75)
 	require.Equal(t, expPrice0, price0)
 	require.Equal(t, expPrice1, price1)
+
+	v1Raw, err := base64.StdEncoding.DecodeString(v1)
+	require.NoError(t, err)
+	messageLength := len(v1Raw) - len(v1Tx.Signatures)*solana.SignatureLength
+	v2Raw := append([]byte(nil), v1Raw[:messageLength]...)
+	v2Raw[0] = 0x82
+	for _, signature := range v1Tx.Signatures {
+		v2Raw = append(v2Raw, 0x00)
+		v2Raw = append(v2Raw, signature[:]...)
+	}
+	out, err := ParseBlock(&rpc.GetBlockResult{Transactions: []rpc.TransactionWithMeta{{
+		Transaction: rpc.DataBytesOrJSONFromBytes(v2Raw),
+		Version:     2,
+		Meta:        &rpc.TransactionMeta{Fee: 5000},
+	}}})
+	require.NoError(t, err)
+	require.Equal(t, []ComputeUnitPrice{expPrice1}, out.Prices)
+	require.Equal(t, []uint64{5000}, out.Fees)
 }

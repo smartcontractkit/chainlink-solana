@@ -133,17 +133,17 @@ func (j *getBlockJob) Run(ctx context.Context) error {
 		if txWithMeta.Transaction == nil {
 			return fmt.Errorf("failed to parse transaction %d in slot %d: %w", idx, j.slotNumber, errors.New("missing transaction field"))
 		}
-		tx, err := txWithMeta.GetTransaction()
+		decoded, err := client.DecodeTransactionWithMeta(txWithMeta)
 		if err != nil {
 			return fmt.Errorf("failed to parse transaction %d in slot %d: %w", idx, j.slotNumber, err)
 		}
-		if len(tx.Signatures) == 0 {
+		if len(decoded.Transaction.Signatures) == 0 && decoded.Hash == (solana.Signature{}) {
 			return fmt.Errorf("expected all transactions to have at least one signature %d in slot %d", idx, j.slotNumber)
 		}
 		if txWithMeta.Meta == nil {
-			return fmt.Errorf("expected transaction to have meta. signature: %s; slot: %d; idx: %d", tx.Signatures[0], j.slotNumber, idx)
+			return fmt.Errorf("expected transaction to have meta. signature: %s; slot: %d; idx: %d", decoded.Hash, j.slotNumber, idx)
 		}
-		blockData.TransactionHash = tx.Signatures[0] // according to Solana docs first signature is used as ID
+		blockData.TransactionHash = decoded.Hash
 		blockData.Error = txWithMeta.Meta.Err
 
 		txOutcome := txSucceeded
@@ -157,7 +157,7 @@ func (j *getBlockJob) Run(ctx context.Context) error {
 		// Look for events corresponding to CPI filters
 		if j.cpiEventExtractor != nil && j.cpiEventExtractor.HasCPIFilters() {
 			blockData.TransactionLogIndex = uint(len(txEvents))
-			cpiEvents := j.cpiEventExtractor.ExtractCPIEvents(tx, txWithMeta.Meta, blockData)
+			cpiEvents := j.cpiEventExtractor.ExtractCPIEvents(decoded.Transaction, txWithMeta.Meta, blockData)
 			events = append(events, cpiEvents...)
 		}
 	}

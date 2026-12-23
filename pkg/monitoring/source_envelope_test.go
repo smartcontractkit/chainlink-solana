@@ -22,7 +22,10 @@ import (
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/mocks"
 	"github.com/smartcontractkit/chainlink-solana/pkg/monitoring/testutils"
 	pkgSolana "github.com/smartcontractkit/chainlink-solana/pkg/solana"
+	"github.com/smartcontractkit/chainlink-solana/pkg/solana/client"
 )
+
+var maxSupportedTransactionVersion = client.MaxSupportTransactionVersion
 
 var (
 	fakeState = pkgSolana.State{
@@ -152,8 +155,9 @@ func TestEnvelopeSource(t *testing.T) {
 		mock.Anything, // ctx
 		fakeTxSignatures[0].Signature,
 		&rpc.GetTransactionOpts{
-			Commitment: rpc.CommitmentConfirmed,
-			Encoding:   solana.EncodingBase64,
+			Commitment:                     rpc.CommitmentConfirmed,
+			Encoding:                       solana.EncodingBase64,
+			MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
 		},
 	).Return(fakeTxResult, nil)
 
@@ -263,8 +267,9 @@ func TestEnvelopeSourceGetJuelsPerLamportSkipsNilMeta(t *testing.T) {
 		mock.Anything,
 		fakeTxSignatures[0].Signature,
 		&rpc.GetTransactionOpts{
-			Commitment: rpc.CommitmentConfirmed,
-			Encoding:   solana.EncodingBase64,
+			Commitment:                     rpc.CommitmentConfirmed,
+			Encoding:                       solana.EncodingBase64,
+			MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
 		},
 	).Return(&rpc.GetTransactionResult{}, nil).Once()
 

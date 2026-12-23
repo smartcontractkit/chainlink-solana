@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/gagliardetto/solana-go"
@@ -425,6 +427,45 @@ func TestGetBlockJob(t *testing.T) {
 		default:
 			t.Fatal("expected job to be done")
 		}
+	})
+
+	t.Run("Can process legacy and ML-DSA-44 v2 transactions in one block", func(t *testing.T) {
+		legacySignature := solana.Signature{4, 5, 6}
+		legacyTx := solana.Transaction{Signatures: []solana.Signature{legacySignature}}
+		legacyRaw, err := legacyTx.MarshalBinary()
+		require.NoError(t, err)
+		v2Encoded, err := os.ReadFile("../client/testdata/v2_mldsa44.base64")
+		require.NoError(t, err)
+		v2Raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(v2Encoded)))
+		require.NoError(t, err)
+
+		height := uint64(41)
+		blockTime := solana.UnixTimeSeconds(128)
+		block := rpc.GetBlockResult{
+			BlockHeight: &height,
+			BlockTime:   &blockTime,
+			Blockhash:   solana.Hash{1, 2, 3},
+			Transactions: []rpc.TransactionWithMeta{
+				{Transaction: rpc.DataBytesOrJSONFromBytes(legacyRaw), Meta: &rpc.TransactionMeta{LogMessages: []string{"legacy"}}},
+				{Transaction: rpc.DataBytesOrJSONFromBytes(v2Raw), Version: 2, Meta: &rpc.TransactionMeta{LogMessages: []string{"v2"}}},
+			},
+		}
+		client := mocks.NewRPCClient(t)
+		client.EXPECT().GetBlockWithOpts(mock.Anything, slotNumber, mock.Anything).Return(&block, nil).Once()
+		metrics, err := NewSolLpMetrics(t.Name())
+		require.NoError(t, err)
+		job := newGetBlockJob(nil, client, make(chan types.Block, 1), logger.Sugared(logger.Test(t)), slotNumber, metrics, nil)
+		job.parseProgramLogs = func(logs []string) ([]types.ProgramOutput, error) {
+			return []types.ProgramOutput{{Events: []types.ProgramEvent{{Data: logs[0]}}}}, nil
+		}
+
+		require.NoError(t, job.Run(t.Context()))
+		result := <-job.blocks
+		require.Len(t, result.Events, 2)
+		require.Equal(t, legacySignature, result.Events[0].TransactionHash)
+		require.Equal(t, solana.MustSignatureFromBase58("3P4vqqgyLtmRhB3J6MVJwWjSzBNB2c2CDAtVEibFFKGR9by7iF1vZiRSGYUoEbsudVGngvmYF5fvxvvhreWDKMD8"), result.Events[1].TransactionHash)
+		require.Equal(t, 0, result.Events[0].TransactionIndex)
+		require.Equal(t, 1, result.Events[1].TransactionIndex)
 	})
 }
 
