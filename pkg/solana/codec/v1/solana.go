@@ -30,6 +30,7 @@ import (
 	commonencodings "github.com/smartcontractkit/chainlink-common/pkg/codec/encodings"
 	"github.com/smartcontractkit/chainlink-common/pkg/codec/encodings/binary"
 	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
+
 	solcommoncodec "github.com/smartcontractkit/chainlink-solana/pkg/solana/codec/common"
 )
 
@@ -167,10 +168,10 @@ func newIDLCoded(
 	typeCodecs := make(commonencodings.LenientCodecFromTypeCodec)
 
 	refs := &codecRefs{
-		builder:      builder,
-		codecs:       make(map[string]commonencodings.TypeCodec),
-		typeDefs:     idl.Types,
-		dependencies: make(map[string][]string),
+		builder:   builder,
+		codecs:    make(map[string]commonencodings.TypeCodec),
+		typeDefs:  idl.Types,
+		resolving: make(map[string]struct{}),
 	}
 
 	for _, def := range from {
@@ -192,10 +193,11 @@ func newIDLCoded(
 }
 
 type codecRefs struct {
-	builder      commonencodings.Builder
-	codecs       map[string]commonencodings.TypeCodec
-	typeDefs     IdlTypeDefSlice
-	dependencies map[string][]string
+	builder  commonencodings.Builder
+	codecs   map[string]commonencodings.TypeCodec
+	typeDefs IdlTypeDefSlice
+	// resolving holds the defined types on the current resolution path, used to detect circular dependencies
+	resolving map[string]struct{}
 }
 
 func createCodecType(
@@ -207,6 +209,9 @@ func createCodecType(
 	name := def.Name
 	switch def.Type.Kind {
 	case IdlTypeDefTyKindStruct:
+		if def.Type.Fields == nil {
+			return name, nil, fmt.Errorf("%w: struct type %q has no fields defined", commontypes.ErrInvalidConfig, name)
+		}
 		return asStruct(*def.Type.Fields, refs, name, includeDiscriminator, false)
 	case IdlTypeDefTyKindEnum:
 		variants := def.Type.Variants
@@ -300,8 +305,8 @@ func asDefined(parentTypeName string, definedName *IdlTypeDefined, refs *codecRe
 		return savedCodec, nil
 	}
 
-	// nextDef should not have a dependency on definedName
-	if !validDependency(refs, parentTypeName, definedName.Defined) {
+	// reaching a type that is still being resolved means it depends on itself, directly or through other types
+	if _, ok := refs.resolving[definedName.Defined]; ok {
 		return nil, fmt.Errorf("%w: circular dependency detected on %q -> %q relation", commontypes.ErrInvalidConfig, parentTypeName, definedName.Defined)
 	}
 
@@ -312,7 +317,8 @@ func asDefined(parentTypeName string, definedName *IdlTypeDefined, refs *codecRe
 		return nil, fmt.Errorf("%w: IDL type does not exist for name %q", commontypes.ErrInvalidConfig, definedName.Defined)
 	}
 
-	saveDependency(refs, parentTypeName, definedName.Defined)
+	refs.resolving[definedName.Defined] = struct{}{}
+	defer delete(refs.resolving, definedName.Defined)
 
 	newTypeName, newTypeCodec, err := createCodecType(*nextDef, refs, false)
 	if err != nil {
@@ -431,26 +437,4 @@ func getByteCodecByStringType(curType IdlTypeAsString, builder commonencodings.B
 	default:
 		return nil, fmt.Errorf(unknownIDLFormat, commontypes.ErrInvalidConfig, curType)
 	}
-}
-
-func validDependency(refs *codecRefs, parent, child string) bool {
-	deps, ok := refs.dependencies[child]
-	if ok {
-		for _, dep := range deps {
-			if dep == parent {
-				return false
-			}
-		}
-	}
-
-	return true
-}
-
-func saveDependency(refs *codecRefs, parent, child string) {
-	deps, ok := refs.dependencies[parent]
-	if !ok {
-		deps = make([]string, 0)
-	}
-
-	refs.dependencies[parent] = append(deps, child)
 }

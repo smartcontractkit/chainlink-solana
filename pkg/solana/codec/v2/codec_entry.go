@@ -77,9 +77,9 @@ func NewEventArgsEntry(offChainName string, idlTypes EventIDLTypes, includeDiscr
 
 func createRefs(idlTypes anchoridl.IdTypeDef_slice, builder encodings.Builder) *codecRefs {
 	return &codecRefs{
-		builder:      builder,
-		codecs:       make(map[string]encodings.TypeCodec),
-		typeDefs:     idlTypes,
-		dependencies: make(map[string][]string),
+		builder:   builder,
+		codecs:    make(map[string]encodings.TypeCodec),
+		typeDefs:  idlTypes,
+		resolving: make(map[string]struct{}),
 	}
 }

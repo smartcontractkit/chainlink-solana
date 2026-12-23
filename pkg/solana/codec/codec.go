@@ -6,6 +6,8 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/codec/encodings"
 
 	commoncodec "github.com/smartcontractkit/chainlink-common/pkg/codec"
+	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
+
 	solcommoncodec "github.com/smartcontractkit/chainlink-solana/pkg/solana/codec/common"
 	codecv1 "github.com/smartcontractkit/chainlink-solana/pkg/solana/codec/v1"
 	codecv2 "github.com/smartcontractkit/chainlink-solana/pkg/solana/codec/v2"
@@ -15,7 +17,13 @@ import (
 // NewEventCodecEntry creates a codec entry for decoding event data from a filter.
 // It tries codecv2 (Anchor 0.30+) first, then falls back to codec (legacy Anchor).
 // If ContractIdl is empty but EventIdl is provided, it uses the legacy EventIdl approach.
-func NewEventCodecEntry(filter types.Filter, includeDiscriminator bool, mod commoncodec.Modifier, builder encodings.Builder) (solcommoncodec.Entry, error) {
+func NewEventCodecEntry(filter types.Filter, includeDiscriminator bool, mod commoncodec.Modifier, builder encodings.Builder) (entry solcommoncodec.Entry, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			entry, err = nil, fmt.Errorf("%w: panic while creating event codec entry for %q: %v", commontypes.ErrInvalidConfig, filter.EventName, r)
+		}
+	}()
+
 	if filter.ContractIdl != "" {
 		// Try codecv2 first (Anchor 0.30+ IDL format)
 		entry, v2Err := codecv2.NewEventArgsEntryWrapper(filter.EventName, filter.ContractIdl, includeDiscriminator, mod, builder)
@@ -32,7 +40,7 @@ func NewEventCodecEntry(filter types.Filter, includeDiscriminator bool, mod comm
 
 	// Backward compatibility: use legacy EventIdl if ContractIdl is empty
 	//nolint:staticcheck // intentional use of deprecated EventIdl for backward compatibility
-	entry, err := codecv1.NewEventArgsEntry(filter.EventName, codecv1.EventIDLTypes(filter.EventIdl), includeDiscriminator, mod, builder)
+	entry, err = codecv1.NewEventArgsEntry(filter.EventName, codecv1.EventIDLTypes(filter.EventIdl), includeDiscriminator, mod, builder)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create event codec entry from EventIdl: %w", err)
 	}
