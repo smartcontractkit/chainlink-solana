@@ -2,6 +2,7 @@ package codecv2
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	anchoridl "github.com/gagliardetto/anchor-go/idl"
@@ -13,6 +14,7 @@ import (
 	commonencodings "github.com/smartcontractkit/chainlink-common/pkg/codec/encodings"
 	"github.com/smartcontractkit/chainlink-common/pkg/codec/encodings/binary"
 	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
+
 	solcommoncodec "github.com/smartcontractkit/chainlink-solana/pkg/solana/codec/common"
 )
 
@@ -107,10 +109,11 @@ func ExtractEventIDL(eventName string, idl anchoridl.Idl) (anchoridl.IdlEvent, e
 }
 
 type codecRefs struct {
-	builder      commonencodings.Builder
-	codecs       map[string]commonencodings.TypeCodec
-	typeDefs     anchoridl.IdTypeDef_slice
-	dependencies map[string][]string
+	builder  commonencodings.Builder
+	codecs   map[string]commonencodings.TypeCodec
+	typeDefs anchoridl.IdTypeDef_slice
+	// resolving holds the defined types on the current resolution path, used to detect circular dependencies
+	resolving map[string]struct{}
 }
 
 func createCodecType(
@@ -157,6 +160,10 @@ func asStruct(
 	var structType anchoridl.IdlTypeDefTyStruct
 	switch vv := namedType.Ty.(type) {
 	case *anchoridl.IdlTypeDefTyStruct:
+		// a JSON null type definition is parsed as a typed-nil pointer
+		if vv == nil {
+			return name, nil, fmt.Errorf("%w: type %q has a null definition", commontypes.ErrInvalidConfig, name)
+		}
 		structType = *vv
 	default:
 		return name, nil, fmt.Errorf("unhandled type: %T", vv)
@@ -248,6 +255,10 @@ func asStructForInstructionArgs(
 }
 
 func processFieldType(parentTypeName string, idlType idltype.IdlType, refs *codecRefs) (commonencodings.TypeCodec, error) {
+	if isNilIdlType(idlType) {
+		return nil, fmt.Errorf("%w: null IDL type in %q", commontypes.ErrInvalidConfig, parentTypeName)
+	}
+
 	// Use type switch for all types
 	switch t := idlType.(type) {
 	case *idltype.String:
@@ -293,6 +304,9 @@ func processFieldType(parentTypeName string, idlType idltype.IdlType, refs *code
 			return nil, err
 		}
 		return solcommoncodec.NewOption(inner), nil
+	case *idltype.COption:
+		// Handled separately from the default case because COption.String() panics on a nested null type
+		return nil, fmt.Errorf("%w: COption is not supported in %q", commontypes.ErrInvalidConfig, parentTypeName)
 	default:
 		// Handle custom types by checking the string representation
 		typeName := idlType.String()
@@ -309,6 +323,17 @@ func processFieldType(parentTypeName string, idlType idltype.IdlType, refs *code
 	}
 }
 
+// isNilIdlType reports whether an IDL type is absent. anchor-go parses a JSON null type into a
+// typed-nil pointer. Nested types are not inspected, they are checked as processFieldType recurses
+// into them.
+func isNilIdlType(idlType idltype.IdlType) bool {
+	if idlType == nil {
+		return true
+	}
+	v := reflect.ValueOf(idlType)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
 func asDefined(parentTypeName string, definedType *idltype.Defined, refs *codecRefs) (commonencodings.TypeCodec, error) {
 	definedName := definedType.Name
 
@@ -317,8 +342,8 @@ func asDefined(parentTypeName string, definedType *idltype.Defined, refs *codecR
 		return savedCodec, nil
 	}
 
-	// nextDef should not have a dependency on definedName
-	if !validDependency(refs, parentTypeName, definedName) {
+	// reaching a type that is still being resolved means it depends on itself, directly or through other types
+	if _, ok := refs.resolving[definedName]; ok {
 		return nil, fmt.Errorf("%w: circular dependency detected on %q -> %q relation", commontypes.ErrInvalidConfig, parentTypeName, definedName)
 	}
 
@@ -329,7 +354,8 @@ func asDefined(parentTypeName string, definedType *idltype.Defined, refs *codecR
 		return nil, fmt.Errorf("%w: IDL type does not exist for name %q", commontypes.ErrInvalidConfig, definedName)
 	}
 
-	saveDependency(refs, parentTypeName, definedName)
+	refs.resolving[definedName] = struct{}{}
+	defer delete(refs.resolving, definedName)
 
 	newTypeName, newTypeCodec, err := createCodecType(*nextDef, refs)
 	if err != nil {
@@ -357,13 +383,22 @@ func asArray(parentTypeName string, idlArray *idltype.Array, refs *codecRefs) (c
 	case *idltype.IdlArrayLenValue:
 		lenInt = size.Value
 	case *idltype.IdlArrayLenGeneric:
+		// a JSON null array length is parsed as a typed-nil pointer
+		if size == nil {
+			return nil, fmt.Errorf("%w: null array length in %q", commontypes.ErrInvalidConfig, parentTypeName)
+		}
 		return nil, fmt.Errorf("%w: generic array lengths are not supported yet: %s", commontypes.ErrInvalidConfig, size.Generic)
 	default:
 		return nil, fmt.Errorf("%w: unknown array length type: %T", commontypes.ErrInvalidConfig, idlArray.Size)
 	}
 
+	if isNilIdlType(innerType) {
+		return nil, fmt.Errorf("%w: null array element type in %q", commontypes.ErrInvalidConfig, parentTypeName)
+	}
+
 	// better to implement bytes to big int codec modifiers, but this works fine
-	if lenInt == 28 && innerType.String() == "u8" {
+	// compare by type in case it contains a nested null type
+	if _, isU8 := innerType.(*idltype.U8); isU8 && lenInt == 28 {
 		// nolint:gosec
 		// G115: integer overflow conversion int -&gt; uint
 		return binary.BigEndian().BigInt(uint(lenInt), false)
@@ -392,26 +427,4 @@ func asVec(parentTypeName string, idlVec *idltype.Vec, refs *codecRefs) (commone
 	}
 
 	return solcommoncodec.NewBoundedSlice(codec, refs.builder)
-}
-
-func validDependency(refs *codecRefs, parent, child string) bool {
-	deps, ok := refs.dependencies[child]
-	if ok {
-		for _, dep := range deps {
-			if dep == parent {
-				return false
-			}
-		}
-	}
-
-	return true
-}
-
-func saveDependency(refs *codecRefs, parent, child string) {
-	deps, ok := refs.dependencies[parent]
-	if !ok {
-		deps = make([]string, 0)
-	}
-
-	refs.dependencies[parent] = append(deps, child)
 }

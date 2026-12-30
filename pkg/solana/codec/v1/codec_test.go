@@ -77,9 +77,10 @@ func (it *codecInterfaceTester) GetAccountString(i int) string {
 }
 
 func (it *codecInterfaceTester) EncodeFields(t *testing.T, request *EncodeRequest) []byte {
-	if request.TestOn == TestItemType {
+	switch request.TestOn {
+	case TestItemType:
 		return encodeFieldsOnItem(t, request, true)
-	} else if request.TestOn == testutils.TestEventItem {
+	case testutils.TestEventItem:
 		return encodeFieldsOnItem(t, request, false)
 	}
 
