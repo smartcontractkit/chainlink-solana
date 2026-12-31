@@ -113,11 +113,9 @@ func NewFakeSolanaChain(
 		callbackCh:            make(map[string]chan commonCap.TriggerAndId[*solcap.Log]),
 		logTriggerFilters:     make(map[string]*solcap.FilterLogTriggerRequest),
 	}
-	fc.Service, fc.eng = services.Config{
-		Name:  fmt.Sprintf("FakeSolanaChain.%d", chainSelector),
-		Start: fc.start,
-		Close: fc.close,
-	}.NewServiceEngine(lggr)
+	fc.Service, fc.eng = services.NewEngine(fmt.Sprintf("FakeSolanaChain.%d", chainSelector), lggr)
+	fc.eng.OnStart(fc.start)
+	fc.eng.OnClose(fc.close)
 	return fc, nil
 }
 

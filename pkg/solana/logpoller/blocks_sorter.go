@@ -44,11 +44,8 @@ func newBlocksSorter(inBlocks <-chan types.Block, lggr logger.Logger, expectedBl
 		op.queue.PushBack(b)
 	}
 
-	op.Service, op.engine = services.Config{
-		Name:  "blocksSorter",
-		Start: op.start,
-		Close: nil,
-	}.NewServiceEngine(lggr)
+	op.Service, op.engine = services.NewEngine("blocksSorter", lggr)
+	op.engine.OnStart(op.start)
 
 	return op, op.outBlocks
 }
