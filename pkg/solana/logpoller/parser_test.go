@@ -11,6 +11,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
+	solprimitives "github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives/solana"
 
 	"github.com/smartcontractkit/chainlink-solana/pkg/solana/logpoller/types"
 )
@@ -81,6 +82,32 @@ func TestDSLParser(t *testing.T) {
 		assert.Equal(t, expected, result)
 
 		assertArgs(t, args, 8)
+	})
+
+	t.Run("query scoped to filter name", func(t *testing.T) {
+		t.Parallel()
+
+		var pk solana.PublicKey
+
+		_, _ = rand.Read(pk[:])
+
+		parser := &pgDSLParser{}
+		expressions := []query.Expression{
+			NewAddressFilter(pk),
+			solprimitives.NewFilterNameFilter("trigger-1-solana-log-trigger"),
+		}
+
+		result, args, err := parser.buildQuery(chainID, expressions, query.LimitAndSort{})
+		expected := logsQuery(
+			" WHERE chain_id = :chain_id " +
+				"AND (address = :address_0 AND filter_id = (SELECT id FROM solana.log_poller_filters " +
+				"WHERE chain_id = :chain_id AND name = :filter_name_0 AND NOT is_deleted)) " +
+				"ORDER BY " + defaultSort)
+
+		require.NoError(t, err)
+		assert.Equal(t, expected, result)
+
+		assertArgs(t, args, 3)
 	})
 
 	t.Run("query with limit and no order by", func(t *testing.T) {

@@ -28,6 +28,7 @@ const (
 	subKeyValuesFieldName = "subkey_values"
 	subKeyValueArg        = "subkey_value"
 	subKeyIndexArgName    = "subkey_index"
+	filterNameArgName     = "filter_name"
 )
 
 var (
@@ -259,6 +260,17 @@ func (v *pgDSLParser) EventSig(eventSig *solprimitives.EventSig) {
 	v.VisitEventSigFilter(&eventSigFilter{
 		eventSig: types.EventSignature(eventSig.Sig),
 	})
+}
+
+// FilterName scopes results to rows written for one filter. Logs are stored once per matching filter with
+// subkey_values parsed by that filter's IDL and subkey paths, so without this a subkey comparison can match
+// a row produced by another filter tracking the same address and event.
+func (v *pgDSLParser) FilterName(f *solprimitives.FilterName) {
+	v.expression = fmt.Sprintf(
+		"filter_id = (SELECT id FROM solana.log_poller_filters WHERE chain_id = :%s AND name = :%s AND NOT is_deleted)",
+		chainIDFieldName,
+		v.args.withIndexedField(filterNameArgName, f.Name),
+	)
 }
 
 func (v *pgDSLParser) EventBySubkey(evs *solprimitives.EventBySubkey) {
