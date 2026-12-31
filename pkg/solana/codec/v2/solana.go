@@ -111,6 +111,7 @@ type codecRefs struct {
 	codecs       map[string]commonencodings.TypeCodec
 	typeDefs     anchoridl.IdTypeDef_slice
 	dependencies map[string][]string
+	budget       solcommoncodec.TypeBudget
 }
 
 func createCodecType(
@@ -187,6 +188,9 @@ func asStruct(
 		if err := validateUniqueFieldNames(named); err != nil {
 			return name, nil, err
 		}
+		if err := refs.budget.ChargeStruct(named); err != nil {
+			return name, nil, err
+		}
 		structCodec, err := commonencodings.NewStructCodec(named)
 		if err != nil {
 			return name, nil, err
@@ -239,6 +243,9 @@ func asStructForInstructionArgs(
 		return nil, err
 	}
 
+	if err := refs.budget.ChargeStruct(named); err != nil {
+		return nil, err
+	}
 	structCodec, err := commonencodings.NewStructCodec(named)
 	if err != nil {
 		return nil, err
@@ -248,6 +255,15 @@ func asStructForInstructionArgs(
 }
 
 func processFieldType(parentTypeName string, idlType idltype.IdlType, refs *codecRefs) (commonencodings.TypeCodec, error) {
+	if err := refs.budget.Descend(); err != nil {
+		return nil, err
+	}
+	defer refs.budget.Ascend()
+
+	return fieldTypeCodec(parentTypeName, idlType, refs)
+}
+
+func fieldTypeCodec(parentTypeName string, idlType idltype.IdlType, refs *codecRefs) (commonencodings.TypeCodec, error) {
 	// Use type switch for all types
 	switch t := idlType.(type) {
 	case *idltype.String:
