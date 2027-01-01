@@ -29,6 +29,10 @@ type PendingTxContext interface {
 	AddSignature(cancel context.CancelFunc, id string, sig solana.Signature) error
 	// RevertToAwaitingBroadcast reverts the transaction's status to AwaitingBroadcast. It also removes context and related signatures from storage associated to given tx id if not in finalized or errored state
 	RevertToAwaitingBroadcast(id string) error
+	// RevertToBroadcasted moves a processed or confirmed transaction back to the Broadcasted state after a re-org, keeping all of its
+	// signatures tracked (the original tx stays valid until lastValidBlockHeight and may still land). The prior cancel func is invoked and
+	// replaced with the given one, which is used to stop the resend loop. Returns the tx as stored. Returns ErrAlreadyInExpectedState if already Broadcasted.
+	RevertToBroadcasted(cancel context.CancelFunc, id string) (pendingTx, error)
 	// ListAllSigs returns all of the signatures being tracked for all transactions not yet finalized or errored
 	ListAllSigs(ctx context.Context) []solana.Signature
 	// ListAllExpiredBroadcastedTxs returns all the txes that are in broadcasted state and have expired for given block number compared against lastValidBlockHeight (last valid block number)
@@ -286,6 +290,39 @@ func (c *pendingTxContext) RevertToAwaitingBroadcast(id string) error {
 		return id, nil
 	})
 	return err
+}
+
+func (c *pendingTxContext) RevertToBroadcasted(cancel context.CancelFunc, id string) (pendingTx, error) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	tx, inBroadcasted := c.broadcastedProcessedTxs[id]
+	if !inBroadcasted {
+		var inConfirmed bool
+		if tx, inConfirmed = c.confirmedTxs[id]; !inConfirmed {
+			return pendingTx{}, ErrTransactionNotFound
+		}
+	} else if tx.state == utils.Broadcasted {
+		return pendingTx{}, ErrAlreadyInExpectedState
+	}
+
+	// stop the prior retry loop (if any) and associate the new one
+	if prev, exists := c.cancelBy[id]; exists {
+		prev()
+	}
+	c.cancelBy[id] = cancel
+
+	// keep every signature tracked, but reset their state so that the re-org is not detected again
+	for _, s := range tx.signatures {
+		if info, exists := c.sigToTxInfo[s]; exists {
+			info.state = utils.Broadcasted
+			c.sigToTxInfo[s] = info
+		}
+	}
+	tx.state = utils.Broadcasted
+	c.broadcastedProcessedTxs[id] = tx
+	delete(c.confirmedTxs, id)
+	return tx, nil
 }
 
 func (c *pendingTxContext) ListAllSigs(ctx context.Context) []solana.Signature {
@@ -764,6 +801,10 @@ func (c *pendingTxContextWithProm) OnConfirmed(ctx context.Context, sig solana.S
 
 func (c *pendingTxContextWithProm) RevertToAwaitingBroadcast(id string) error {
 	return c.pendingTx.RevertToAwaitingBroadcast(id)
+}
+
+func (c *pendingTxContextWithProm) RevertToBroadcasted(cancel context.CancelFunc, id string) (pendingTx, error) {
+	return c.pendingTx.RevertToBroadcasted(cancel, id)
 }
 
 func (c *pendingTxContextWithProm) ListAllSigs(ctx context.Context) []solana.Signature {
